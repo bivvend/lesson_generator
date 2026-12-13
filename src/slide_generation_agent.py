@@ -9,7 +9,8 @@ from openai.lib._parsing import type_to_response_format_param
 from pydantic import ValidationError
 
 from .booklet_display import format_booklet_group
-from .config import MODEL, PROJECT_ROOT, RESPONSE_POLL_INTERVAL_SECONDS
+from .config import MODEL, PROJECT_ROOT, RESPONSE_POLL_INTERVAL_SECONDS, SLIDE_MAX_OUTPUT_TOKENS
+from .lesson_visuals import visual_opportunities
 from .powerpoint_generation_models import LessonContext, LessonSlidePlan
 
 
@@ -19,13 +20,30 @@ class SlideGenerationAgent:
         self.teaching_style_path = teaching_style_path or PROJECT_ROOT / "prompts" / "teaching_style.txt"
         self.client = OpenAI()
 
+    @staticmethod
+    def response_format(visual_candidates: list[dict]) -> dict:
+        format_spec = type_to_response_format_param(LessonSlidePlan)["json_schema"]
+        allowed = [item["resource_id"] for item in visual_candidates if item.get("available")]
+        slide_schema = format_spec["schema"]["$defs"]["SlideSpec"]
+        del slide_schema["properties"]["booklet_references"]
+        slide_schema["required"].remove("booklet_references")
+        if allowed:
+            slide_schema["properties"]["visual_resource_ids"]["items"]["enum"] = list(dict.fromkeys(allowed))
+        else:
+            del slide_schema["properties"]["visual_resource_ids"]
+            slide_schema["required"].remove("visual_resource_ids")
+        return format_spec
+
     def generate(
         self,
         context: LessonContext,
+        *,
+        diagnostic_path: Path | None = None,
     ) -> tuple[LessonSlidePlan, dict[str, Any]]:
         instructions = self.prompt_path.read_text(encoding="utf-8") + "\n\n"
         instructions += self.teaching_style_path.read_text(encoding="utf-8")
         payload = context.model_dump(mode="json", exclude={"available_booklet_references", "source_paths"})
+        payload["visual_opportunities"] = visual_opportunities(context.activities)
         for candidate in payload["relevant_visual_resources"]:
             candidate.pop("image_failures", None)
             for image in candidate["images"]:
@@ -50,7 +68,7 @@ class SlideGenerationAgent:
                         "activity_id": activity["activity_id"], "ids": ids,
                         "display_reference": format_booklet_group(ids, context.resolved_booklet_references),
                     })
-        response_format = type_to_response_format_param(LessonSlidePlan)["json_schema"]
+        response_format = self.response_format(context.relevant_visual_resources)
         started_at = time.perf_counter()
         response = self.client.responses.create(
             model=MODEL,
@@ -74,7 +92,7 @@ class SlideGenerationAgent:
                     "schema": response_format["schema"],
                 }
             },
-            max_output_tokens=18000,
+            max_output_tokens=SLIDE_MAX_OUTPUT_TOKENS,
             background=True,
             store=True,
             timeout=60,
@@ -92,8 +110,24 @@ class SlideGenerationAgent:
                 print(f"Slide generation status changed: {last_status} -> {response.status}")
                 last_status = response.status
         if response.status != "completed":
+            usage = response.usage.model_dump(mode="json") if response.usage else None
+            reason = getattr(response.incomplete_details, "reason", None) or response.status
+            if diagnostic_path is not None:
+                diagnostic_path.write_text(json.dumps({
+                    "response_id": response.id,
+                    "status": response.status,
+                    "reason": reason,
+                    "max_output_tokens": SLIDE_MAX_OUTPUT_TOKENS,
+                    "usage": usage,
+                    "partial_output": response.output_text,
+                }, indent=2, ensure_ascii=False), encoding="utf-8")
+            used = usage.get("output_tokens") if usage else None
+            budget = f"{used:,} of {SLIDE_MAX_OUTPUT_TOKENS:,} output tokens used" if used is not None else (
+                f"output budget {SLIDE_MAX_OUTPUT_TOKENS:,} tokens"
+            )
+            saved = f" Partial response and usage saved to {diagnostic_path}." if diagnostic_path else ""
             raise RuntimeError(
-                f"Slide generation incomplete: {response.incomplete_details}"
+                f"Slide generation incomplete ({reason}; {budget}; response {response.id}).{saved}"
             )
         try:
             plan = LessonSlidePlan.model_validate_json(response.output_text)

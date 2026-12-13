@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from .booklet_display import resolve_booklet_references
-from .lesson_visuals import rank_visuals
+from .lesson_visuals import rank_visuals, terms
 from .planning_models import TopicLessonPlan
 from .booklet_planning import is_student_element
 from .config import BOOKLET_PDF_PAGE_FALLBACK
@@ -35,6 +35,46 @@ class LessonContextBuilder:
         if not path.is_file():
             raise FileNotFoundError(path)
         return json.loads(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def select_text_resources(catalogue, lesson, booklet_refs, specification_refs, visual_slide_ids):
+        """Rank teaching snippets even when their source slide has no reusable picture."""
+        titles = {row["slide_id"]: row.get("title") or "" for row in catalogue.get("slides", [])}
+        mapped = {
+            row["slide_id"]
+            for group in ("visual_resources", "whole_slide_resources")
+            for row in catalogue.get(group, [])
+            if booklet_refs.intersection(row.get("booklet_references", []))
+            or specification_refs.intersection(row.get("specification_references", []))
+        }
+        focus = terms(" ".join([lesson["lesson_title"], *lesson["learning_objectives"]]))
+        activities = [terms(f"{a['title']} {a['description']}") for a in lesson["activities"]]
+        ranked = []
+        for row in catalogue.get("text_resources", []):
+            slide_id = row["slide_id"]
+            text = (row.get("normalised_markdown") or row.get("original_text") or "").strip()
+            words = terms(text)
+            if len(words) < 3 or {"password", "username"}.intersection(words):
+                continue
+            local = max((len(words & activity) for activity in activities), default=0)
+            topical = len(words & focus)
+            title_match = len(terms(titles.get(slide_id, "")) & focus)
+            if slide_id not in mapped | visual_slide_ids and max(local, topical + title_match) < 3:
+                continue
+            score = 2 * topical + local + title_match + 3 * (slide_id in mapped)
+            ranked.append((score, row["resource_id"], slide_id, text))
+        snippets, seen, per_slide = [], set(), {}
+        for _, resource_id, slide_id, text in sorted(ranked, key=lambda entry: (-entry[0], entry[1])):
+            key = " ".join(text.casefold().split())
+            if key in seen or per_slide.get(slide_id, 0) >= 2:
+                continue
+            seen.add(key)
+            per_slide[slide_id] = per_slide.get(slide_id, 0) + 1
+            snippets.append({"resource_id": resource_id, "slide_id": slide_id,
+                             "source_title": titles.get(slide_id, ""), "text": text[:600]})
+            if len(snippets) == 12:
+                break
+        return snippets
 
     @staticmethod
     def _compact_lesson(lesson: dict[str, Any]) -> dict[str, Any]:
@@ -160,10 +200,9 @@ class LessonContextBuilder:
                 selected_whole_slides.append(resource)
                 relevant_slide_ids.add(resource.get("slide_id"))
 
-        relevant_text_resources = [
-            resource for resource in catalogue.get("text_resources", [])
-            if resource.get("slide_id") in relevant_slide_ids
-        ]
+        relevant_text_resources = self.select_text_resources(
+            catalogue, lesson, booklet_refs, specification_refs, relevant_slide_ids,
+        )
 
         slot_date = slot.get("lesson_date")
         departmental = [

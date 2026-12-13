@@ -7,6 +7,24 @@ from src.slide_plan_validator import SlidePlanValidator
 
 
 class SlideReferenceTests(unittest.TestCase):
+    def test_orders_activities_without_reordering_their_own_slides(self):
+        plan = LessonSlidePlan(
+            class_name="10-O", year_group=None, topic="Heat", lesson_slot_id="10-O-R13",
+            lesson_title="Density", slides=[
+                SlideSpec(slide_id=key, planned_activity_id=activity, slide_type=kind,
+                          layout_type="text_only", title=key, content_markdown="")
+                for key, activity, kind in [
+                    ("title", None, "title"), ("b1", "B", "explanation"),
+                    ("a1", "A", "explanation"), ("b2", "B", "question"),
+                    ("a2", "A", "question"), ("homework", None, "homework"),
+                ]
+            ],
+        )
+        context = SimpleNamespace(activities=[{"activity_id": "A"}, {"activity_id": "B"}])
+        ordered = SlidePlanValidator.order_activity_slides(plan, context)
+        self.assertEqual([slide.slide_id for slide in ordered.slides],
+                         ["title", "a1", "a2", "b1", "b2", "homework"])
+
     def test_practical_graph_citation_is_added_without_changing_questions(self):
         practical = "shc_booklet:S003-E004"
         questions = [f"{practical}-Q00{i}" for i in (3, 4, 5)]
@@ -42,20 +60,22 @@ class SlideReferenceTests(unittest.TestCase):
                           booklet_references=[first]),
                 SlideSpec(slide_id="S2", planned_activity_id=None, slide_type="homework",
                           layout_type="text_only", title="Homework",
-                          content_markdown="Complete {{booklet:Q005}}."),
+                          content_markdown="Complete {{assigned_booklet}}."),
             ],
         )
         context = SimpleNamespace(
             activities=[{"activity_id": "A1", "question_ids": [first, second], "element_ids": []}],
             homework_task={"question_ids": [homework], "element_ids": []},
+            relevant_booklet_content=[],
         )
         updated = SlidePlanValidator.qualify_booklet_placeholders(plan, context)
-        self.assertEqual(placeholder_ids(updated.slides[0].content_markdown), [first, second, "Q999"])
+        self.assertEqual(placeholder_ids(updated.slides[0].content_markdown), [first, second])
+        self.assertTrue(updated.slides[0].warnings)
         self.assertEqual(updated.slides[0].booklet_references, [first, second])
         self.assertEqual(updated.slides[1].booklet_references, [homework])
         context.activities[0]["question_ids"].append(homework)
         ambiguous = SlidePlanValidator.qualify_booklet_placeholders(plan, context)
-        self.assertIn("Q005", placeholder_ids(ambiguous.slides[0].content_markdown))
+        self.assertEqual(placeholder_ids(ambiguous.slides[0].content_markdown), [first, second, homework])
 
     def test_questions_do_not_require_a_duplicate_parent_citation(self):
         parent = "shc_booklet:S002-E004"

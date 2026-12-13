@@ -165,6 +165,10 @@ The renderer does not copy whole slides or support
 animations, interactive elements, embedded media, advanced templates or
 native editable PowerPoint equations.
 
+The slide generator reuses catalogue images and reviewed crops. It does
+not draw new illustrations or charts. Editable Markdown tables and
+equation rendering are unchanged.
+
 Visual selection ranks booklet and specification matches alongside concept,
 activity and source-slide text. Set the candidate limit and soft coverage target
 in `src/config.py`. Validation reports which visuals were offered, selected,

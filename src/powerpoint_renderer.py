@@ -95,7 +95,7 @@ class PowerPointRenderer:
                         failed.append({"slide_id": spec.slide_id, "resource_id": resource_id, "reason": reason})
                         validation.warnings.append(f"{spec.slide_id}: {resource_id}: {reason}")
                 else:
-                    reason = visual.get("unavailable_reason", "Not a standalone visual resource")
+                    reason = visual.get("unavailable_reason", "Not found in the visual catalogue")
                     failed.append({"slide_id": spec.slide_id, "resource_id": resource_id, "reason": reason})
                     validation.warnings.append(f"{spec.slide_id}: {resource_id}: {reason}")
 

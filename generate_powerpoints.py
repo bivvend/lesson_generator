@@ -18,7 +18,7 @@ from src.config import (
     SPECIFICATION_ANALYSIS_DIR,
 )
 from src.lesson_context_builder import LessonContextBuilder
-from src.lesson_visuals import visual_review
+from src.lesson_visuals import deduplicate_visuals, visual_review
 from src.booklet_planning import review_plan
 from src.planning_models import PlanningContext, TopicLessonPlan
 from src.powerpoint_generation_models import LessonSlidePlan
@@ -174,15 +174,23 @@ def main() -> None:
             print(f"Generating slide plan for lesson {identifier}...")
             if agent is None:
                 agent = SlideGenerationAgent(SLIDE_GENERATION_PROMPT_PATH)
-            slide_plan, generation_metadata = agent.generate(context)
+            slide_plan, generation_metadata = agent.generate(
+                context, diagnostic_path=lesson_dir / "slide_generation_failure.json",
+            )
 
+        slide_plan = SlidePlanValidator.order_activity_slides(slide_plan, context)
         slide_plan = SlidePlanValidator.qualify_booklet_placeholders(slide_plan, context)
         slide_plan = SlidePlanValidator.attach_assigned_booklet_refs(slide_plan, context)
+        slide_plan, visual_warnings = deduplicate_visuals(slide_plan, context, catalogue)
         validation = SlidePlanValidator.validate(slide_plan, context, catalogue)
+        validation.warnings.extend(visual_warnings)
         validation.warnings.extend(visual_review(slide_plan, context))
         validation.visual_usage = {
             **context.visual_retrieval,
             "total_slides": len(slide_plan.slides),
+            "slides_with_no_visual_requested": sum(
+                not slide.visual_resource_ids for slide in slide_plan.slides
+            ),
             "selected_resources": sorted({key for slide in slide_plan.slides for key in slide.visual_resource_ids}),
         }
         if validation.errors:
@@ -288,6 +296,8 @@ def main() -> None:
             json.dumps(metadata, indent=2, default=str), encoding="utf-8"
         )
         print(f"Saved presentation to {pptx_path}")
+        if failed_visuals := validation.visual_usage.get("failed_resources"):
+            print(f"Skipped {len(failed_visuals)} unavailable visual(s). See {validation_path}.")
 
 
 if __name__ == "__main__":

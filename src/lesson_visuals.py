@@ -22,28 +22,32 @@ def visual_inventory(catalogue, regions=None):
         paths = []
         region = (regions or {}).get(key)
         suitability = resource["reuse_suitability"]
+        notes = " ".join(resource.get("quality_notes", []) + resource.get("uncertainties", []))
+        needs_review = re.search(r"\b(?:redact|password|copyright|licen[cs]ing|attribution|inconsistent|replace)\b", notes, re.I)
+        context_only = (
+            suitability == "requires_editing"
+            and resource["visual_kind"] == "image"
+            and not needs_review
+            and re.search(r"\b(?:should be paired with|needs accompanying|add context\b)\b", notes, re.I)
+        )
         embedded_fallback = (
             suitability == "preserve_whole_slide"
             and resource["visual_kind"] == "composite_diagram"
             and not re.search(r"\bincomplete\b", resource["title"], re.I)
-            and not re.search(
-                r"\b(?:redact|password|copyright|licen[cs]ing)\b",
-                " ".join(resource.get("quality_notes", []) + resource.get("uncertainties", [])),
-                re.I,
-            )
+            and not needs_review
         )
         if region is not None:
             if len(region) != 4 or not (0 <= region[0] < region[2] <= 1 and 0 <= region[1] < region[3] <= 1):
                 raise ValueError(f"Invalid reviewed visual region for {key}: {region}")
             preview = slides.get(resource["slide_id"], {}).get("rendered_preview_path")
             paths = [(preview, region)]
-        elif (suitability == "direct_reuse" or embedded_fallback) and not re.search(
+        elif (suitability == "direct_reuse" or embedded_fallback or context_only) and not re.search(
             r"\b(?:logo|decorative background|watermark)\b", resource["title"], re.I
         ):
             for asset_id in resource["asset_ids"]:
                 asset = assets.get(asset_id, {})
                 if asset.get("asset_type") == "image":
-                    if embedded_fallback and (
+                    if (embedded_fallback or context_only) and (
                         asset.get("slide_id") != resource["slide_id"]
                         or any((asset.get("crop") or {}).values())
                     ):
@@ -58,7 +62,7 @@ def visual_inventory(catalogue, regions=None):
                 with Image.open(path) as image:
                     w, h = image.size
                     image.verify()
-                if region is None and embedded_fallback and min(w, h) < 200:
+                if region is None and (embedded_fallback or context_only) and min(w, h) < 200:
                     continue
                 if crop:
                     w, h = round(w * (crop[2] - crop[0])), round(h * (crop[3] - crop[1]))
@@ -76,7 +80,8 @@ def visual_inventory(catalogue, regions=None):
             "images": pictures, "available": bool(pictures), "unavailable_reason": reason,
             "image_failures": failures,
             "reuse_mode": ("reviewed_crop" if region is not None else
-                           "embedded_components" if embedded_fallback else "direct_image") if pictures else None,
+                           "embedded_components" if embedded_fallback else
+                           "needs_teaching_context" if context_only else "direct_image") if pictures else None,
         }
     return inventory
 
@@ -147,6 +152,44 @@ def rank_visuals(catalogue, lesson, topic, booklet_refs, booklet_content, region
     }
 
 
+def deduplicate_visuals(plan, context, catalogue):
+    """Keep each visual once, on the slide with the strongest subject match."""
+    candidates = {item["resource_id"]: item for item in context.relevant_visual_resources}
+    asset_hashes = {asset.path: asset.file_hash for asset in catalogue.assets if asset.file_hash}
+    activities = {item["activity_id"]: item for item in context.activities}
+    selections = []
+    for index, slide in enumerate(plan.slides):
+        words = terms(slide.title + " " + slide.content_markdown)
+        activity = activities.get(slide.planned_activity_id, {})
+        activity_words = terms(activity.get("title", "") + " " + activity.get("description", ""))
+        for key in dict.fromkeys(slide.visual_resource_ids):
+            candidate = candidates.get(key, {})
+            subject = terms(candidate.get("title", "") + " " + candidate.get("description", ""))
+            identities = {("resource", key)}
+            identities.update(
+                ("image", asset_hashes.get(asset["path"], asset["path"]), tuple(asset.get("region") or ()))
+                for asset in candidate.get("images", [])
+            )
+            selections.append((2 * len(subject & words) + len(subject & activity_words), index, key, identities))
+    kept, seen = set(), set()
+    for _, index, key, identities in sorted(selections, key=lambda item: (-item[0], item[1])):
+        if seen.intersection(identities):
+            continue
+        seen.update(identities)
+        kept.add((index, key))
+    slides, warnings = [], []
+    for index, slide in enumerate(plan.slides):
+        resources = [key for key in dict.fromkeys(slide.visual_resource_ids) if (index, key) in kept]
+        if resources != slide.visual_resource_ids:
+            warnings.append(f"{slide.slide_id}: removed a repeated or overlapping teaching visual.")
+            slide = slide.model_copy(update={
+                "visual_resource_ids": resources,
+                "visual_caption": slide.visual_caption if resources else None,
+            })
+        slides.append(slide)
+    return plan.model_copy(update={"slides": slides}), warnings
+
+
 def visual_review(plan, context):
     candidates = {item["resource_id"]: item for item in context.relevant_visual_resources}
     used = set()
@@ -171,3 +214,23 @@ def visual_review(plan, context):
             if len(slide.content_markdown.split()) > 85:
                 warnings.append(f"{slide.slide_id}: text-heavy teaching slide; consider moving detail to notes.")
     return warnings
+
+
+def visual_opportunities(activities: list[dict]) -> list[dict]:
+    """Offer teaching-specific prompts, not a quota or a validation rule."""
+    opportunities = []
+    for activity in activities:
+        kind = activity["activity_type"]
+        words = terms(activity["title"] + " " + activity["description"])
+        if kind in {"practical", "demonstration"}:
+            suggestion = "Show the setup or the measurement pupils need to make; label only what matters."
+        elif words & {"graph", "curve", "gradient", "plot", "plotting"}:
+            suggestion = "Use an available graph if it supports the task; ask pupils what to notice or predict."
+        elif kind == "explanation" and words & {"model", "mechanism", "process", "forces", "field", "transfer"}:
+            suggestion = "Make the mechanism visible with a schematic, arrows or a before-and-after comparison."
+        elif kind == "worked_example":
+            suggestion = "If the calculation depends on geometry, quantities or a setup, draw and label those givens."
+        else:
+            continue
+        opportunities.append({"activity_id": activity["activity_id"], "suggestion": suggestion})
+    return opportunities

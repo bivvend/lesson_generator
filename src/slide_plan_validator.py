@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from .booklet_display import INTERNAL, PLACEHOLDER, SHORT_QUESTION, placeholder_ids, reference_warnings
@@ -5,43 +6,72 @@ from .booklet_display import INTERNAL, PLACEHOLDER, SHORT_QUESTION, placeholder_
 from .powerpoint_generation_models import GenerationValidation, LessonContext, LessonSlidePlan
 from .powerpoint_models import ResourceCatalogue
 
+BOOKLET_TOKEN = re.compile(PLACEHOLDER.pattern + "|(" + INTERNAL.pattern + ")")
+
 
 class SlidePlanValidator:
     @staticmethod
+    def order_activity_slides(plan: LessonSlidePlan, context: LessonContext) -> LessonSlidePlan:
+        """Apply the planner's order while retaining unlinked slide positions."""
+        order = {activity["activity_id"]: index for index, activity in enumerate(context.activities)}
+        indices = [
+            index for index, slide in enumerate(plan.slides)
+            if slide.slide_type != "homework" and slide.planned_activity_id in order
+        ]
+        ordered = sorted(
+            (plan.slides[index] for index in indices),
+            key=lambda slide: order[slide.planned_activity_id],
+        )
+        slides = list(plan.slides)
+        for index, slide in zip(indices, ordered):
+            slides[index] = slide
+        return plan.model_copy(update={"slides": slides})
+
+    @staticmethod
     def qualify_booklet_placeholders(plan: LessonSlidePlan, context: LessonContext) -> LessonSlidePlan:
-        """Resolve local shorthand only when the assigned task makes it unambiguous."""
+        """Compile model citation markers using the lesson plan, not model-selected IDs."""
         activities = {activity["activity_id"]: activity for activity in context.activities}
         slides = []
         for slide in plan.slides:
             task = context.homework_task if slide.slide_type == "homework" else activities.get(slide.planned_activity_id)
-            if not task:
-                slides.append(slide)
-                continue
-            allowed = set(task["question_ids"] + task["element_ids"])
+            assigned = task["element_ids"] + task["question_ids"] if task else []
+            allowed = set(assigned)
+            required = SlidePlanValidator.required_booklet_refs(
+                task, context.relevant_booklet_content,
+                complete=slide.slide_type == "homework" or task.get("pupils_complete", False),
+            ) if task else set()
+            ordered = list(dict.fromkeys(ref for ref in assigned if ref in required))
+            marker = "{{booklet:" + ",".join(ordered) + "}}" if ordered else "your booklet"
+            adjusted = False
 
             def qualify(reference: str) -> str:
-                if SHORT_QUESTION.fullmatch(reference):
-                    matches = [ref for ref in allowed if ref.endswith("-" + reference)]
+                if ":" not in reference:
+                    suffix = "-" if SHORT_QUESTION.fullmatch(reference) else ":"
+                    matches = [ref for ref in allowed if ref.endswith(suffix + reference)]
                     if len(matches) == 1:
                         return matches[0]
                 return reference
 
             def rewrite(text: str) -> str:
-                return PLACEHOLDER.sub(
-                    lambda match: "{{booklet:" + ",".join(
-                        qualify(ref.strip()) for ref in match[1].split(",")
-                    ) + "}}",
-                    text,
-                )
+                def replace_reference(match):
+                    nonlocal adjusted
+                    refs = [qualify(ref.strip()) for ref in (match[1] or match[2]).split(",")]
+                    if not set(refs) <= allowed:
+                        adjusted = True
+                        return marker
+                    return "{{booklet:" + ",".join(dict.fromkeys(refs)) + "}}"
+
+                text = BOOKLET_TOKEN.sub(replace_reference, text)
+                return text.replace("{{assigned_booklet}}", marker)
 
             title, content = rewrite(slide.title), rewrite(slide.content_markdown)
             citations = placeholder_ids(title) + placeholder_ids(content)
-            refs = list(dict.fromkeys([
-                *(qualify(ref) for ref in slide.booklet_references),
-                *(ref for ref in citations if ref in allowed),
-            ]))
+            refs = list(dict.fromkeys(ref for ref in citations if ref in allowed))
             slides.append(slide.model_copy(update={
                 "title": title, "content_markdown": content, "booklet_references": refs,
+                "warnings": slide.warnings + (
+                    ["Replaced an unassigned booklet citation with the planned task reference."] if adjusted else []
+                ),
             }))
         return plan.model_copy(update={"slides": slides})
 
@@ -166,6 +196,7 @@ class SlidePlanValidator:
                 if not required <= cited <= allowed or set(homework[0].booklet_references) - allowed:
                     errors.append("The homework slide must cite the assigned questions and standalone tasks, without adding others.")
         for slide in plan.slides:
+            warnings.extend(f"{slide.slide_id}: {warning}" for warning in slide.warnings)
             if slide.planned_activity_id and slide.planned_activity_id not in activity_ids:
                 errors.append(
                     f"Unknown planned activity reference: {slide.planned_activity_id}"
@@ -188,7 +219,7 @@ class SlidePlanValidator:
                 )
             for resource_id in slide.visual_resource_ids:
                 if resource_id not in visual_ids:
-                    errors.append(f"Unknown visual resource: {resource_id}")
+                    warnings.append(f"{slide.slide_id}: unknown visual resource {resource_id}; the slide can render without it.")
 
         for resource_id in plan.slides:
             for visual_id in resource_id.visual_resource_ids:

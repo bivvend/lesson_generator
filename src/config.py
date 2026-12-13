@@ -49,6 +49,7 @@ PDF_DETAIL = "high"
 # The addressable question, visual and mark-scheme objects are more verbose
 # than the original flat analysis.
 MAX_OUTPUT_TOKENS = 56000
+SLIDE_MAX_OUTPUT_TOKENS = 56000
 RESPONSE_POLL_INTERVAL_SECONDS = 15
 
 BOOKLET_DIR = TOPIC_INPUT_DIR
