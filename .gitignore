@@ -1,0 +1,5 @@
+# Runtime resources and generated outputs are kept outside the repository.
+data/
+__pycache__/
+*.py[cod]
+.env
