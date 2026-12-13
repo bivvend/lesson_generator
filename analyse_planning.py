@@ -7,6 +7,8 @@ from src.planning_agent import PlanningAgent
 from src.config import PLANNING_OUTPUT_DIR
 from src.planning_config import PLANNER_PATH, PLANNING_INSTRUCTIONS, SOW_PATH
 from src.planning_extractors import PlanningExtractor
+from src.planning_models import TopicLessonPlan
+from src.booklet_planning import review_plan, write_reviews
 
 
 def main() -> None:
@@ -32,12 +34,15 @@ def main() -> None:
         help="Teacher planning constraint or preference; repeat as needed",
     )
     parser.add_argument("--output-dir", type=Path, default=PLANNING_OUTPUT_DIR)
+    parser.add_argument("--review-plan", type=Path, help="Validate and report on a saved plan without an API call")
     parser.add_argument(
         "--extract-only",
         action="store_true",
         help="Save planning_context.json without making an API call",
     )
     args = parser.parse_args()
+    if args.review_plan and args.extract_only:
+        parser.error("--review-plan and --extract-only cannot be combined")
     planning_instructions = (
         args.planning_instruction
         if args.planning_instruction is not None
@@ -72,26 +77,53 @@ def main() -> None:
             },
         },
     }
-    agent.save_context(context, args.output_dir, metadata)
-    print(f"Saved planning context to {args.output_dir / 'planning_context.json'}")
-
     if args.extract_only:
+        agent.save_context(context, args.output_dir, metadata)
+        print(f"Saved planning context to {args.output_dir / 'planning_context.json'}")
         print("Extraction only: no API call made.")
         return
 
-    plan, warnings, response = agent.create_plan(context)
+    if args.review_plan:
+        plan = TopicLessonPlan.model_validate_json(args.review_plan.read_text(encoding="utf-8"))
+        warnings, responses = [], []
+    else:
+        plan, warnings, responses = agent.create_plan(context)
+    review = review_plan(plan, context)
+    response = responses[-1] if responses else None
+    if review["errors"]:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        failure = args.output_dir / "planning_failure.json"
+        failure.write_text(
+            json.dumps(
+                {"errors": review["errors"], "warnings": review["warnings"],
+                 "attempts": [item.id for item in responses]},
+                indent=2, ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        for error in review["errors"]:
+            print(f"  - {error}")
+        parser.exit(1, f"Planning validation failed; no plan or context was replaced. See {failure}.\n")
+    agent.save_context(context, args.output_dir, metadata)
+    print(f"Saved planning context to {args.output_dir / 'planning_context.json'}")
+    write_reviews(plan, context, args.output_dir)
     (args.output_dir / "lesson_plan.json").write_text(
         plan.model_dump_json(indent=2),
         encoding="utf-8",
     )
     metadata.update(
         {
-            "model": response.model,
-            "response_id": response.id,
+            "model": response.model if response else None,
+            "response_id": response.id if response else None,
+            "planning_attempts": len(responses),
+            "attempt_usage": [
+                {"response_id": item.id, "usage": item.usage.model_dump(mode="json") if item.usage else None}
+                for item in responses
+            ],
             "planning_warnings": warnings,
             "usage": (
                 response.usage.model_dump(mode="json")
-                if response.usage else None
+                if response and response.usage else None
             ),
             "planning_seconds": round(time.perf_counter() - started_at, 2),
         }

@@ -1,7 +1,9 @@
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+
+from .planner_requirements import no_homework
 
 
 class LessonSlot(BaseModel):
@@ -84,6 +86,42 @@ class PlanningContext(BaseModel):
     warnings: list[str]
 
 
+AllocationCategory = Literal[
+    "modelled", "guided", "independent", "homework", "practical",
+    "feedback", "extension", "revision", "assessment", "omitted", "unallocated",
+]
+
+
+class BookletAllocation(BaseModel):
+    category: AllocationCategory
+    pupils_complete: bool
+
+
+class HomeworkTask(BaseModel):
+    description: str
+    element_ids: list[str]
+    question_ids: list[str]
+    estimated_minutes: int
+    required_resources: list[str]
+    set_slot_id: str
+    due_slot_id: str | None
+    due_date: date | None
+    purpose: str
+    requires_booklet: bool
+    alternative_copy: str | None
+
+
+class BookletOmission(BaseModel):
+    reference: str
+    reason: str
+
+
+class PlannerBinding(BaseModel):
+    requirement_id: str
+    target: Literal["activity", "homework", "teacher_notes"]
+    activity_id: str | None
+
+
 class PlannedActivity(BaseModel):
     activity_id: str
     title: str
@@ -105,6 +143,7 @@ class PlannedActivity(BaseModel):
     question_ids: list[str]
     description: str
     lesson_slot_id: str
+    booklet_allocation: BookletAllocation | None = None
 
 
 class PlannedLesson(BaseModel):
@@ -119,6 +158,15 @@ class PlannedLesson(BaseModel):
     homework: str | None
     assessment: str | None
     teacher_notes: str | None
+    homework_task: HomeworkTask | None = None
+    collect_booklets: bool = False
+    return_booklets: bool = False
+    planner_bindings: list[PlannerBinding] = Field(default_factory=list)
+
+    @field_validator("homework", mode="before")
+    @classmethod
+    def normalize_homework(cls, value):
+        return None if isinstance(value, str) and no_homework(value) else value
 
 
 class TopicLessonPlan(BaseModel):
@@ -132,3 +180,6 @@ class TopicLessonPlan(BaseModel):
     missing_resources: list[str]
     departures_from_sow: list[str]
     warnings: list[str]
+    booklet_first: bool = False
+    enforce_planner_requirements: bool = False
+    booklet_omissions: list[BookletOmission] = Field(default_factory=list)

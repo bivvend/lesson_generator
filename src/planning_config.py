@@ -9,6 +9,10 @@ SOW_PATH = DATA_INPUT_DIR / "statement_of_work.xlsx"
 SINGLE_LESSON_MINUTES = 35
 DOUBLE_LESSON_MINUTES = 75
 ADMINISTRATION_MINUTES = 0
+DISMISSAL_MINUTES = 3
+QUESTION_MINUTES = 3
+MINUTES_PER_MARK = 1
+MAX_HOMEWORK_MINUTES = 30
 
 # Explicit source selection: historical sheets are never chosen by the LLM.
 SOW_YEAR_CONFIG = {

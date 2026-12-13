@@ -40,6 +40,37 @@ class SlidePlanValidator:
         }
         for activity_id in sorted(activity_ids - represented_activities):
             errors.append(f"Planned activity is not represented: {activity_id}")
+        if context.booklet_first:
+            activity_order = {activity["activity_id"]: index for index, activity in enumerate(context.activities)}
+            sequence = [activity_order[slide.planned_activity_id] for slide in plan.slides
+                        if slide.planned_activity_id in activity_order and slide.slide_type != "homework"]
+            if sequence != sorted(sequence):
+                errors.append("Slide order changes the planned activity sequence.")
+            for activity in context.activities:
+                activity_id = activity["activity_id"]
+                allowed = set(activity["question_ids"] + activity["element_ids"])
+                slides = [slide for slide in plan.slides
+                          if slide.planned_activity_id == activity_id and slide.slide_type != "homework"]
+                cited = {ref for slide in slides for ref in placeholder_ids(slide.content_markdown)}
+                required = set(activity["question_ids"])
+                if (activity.get("booklet_allocation") or {}).get("pupils_complete"):
+                    required.update(activity["element_ids"])
+                if required - cited:
+                    errors.append(f"{activity_id}: projected task omits assigned booklet references: {', '.join(sorted(required - cited))}.")
+                if cited - allowed:
+                    errors.append(f"{activity_id}: projected task assigns unplanned booklet references.")
+                if any(set(slide.booklet_references) - allowed for slide in slides):
+                    errors.append(f"{activity_id}: slide links include booklet references outside this activity.")
+            homework = [slide for slide in plan.slides if slide.slide_type == "homework"]
+            task = context.homework_task
+            if not task and homework:
+                errors.append("Homework slide added where the lesson sets no homework.")
+            if task:
+                expected = set(task["element_ids"] + task["question_ids"])
+                if len(homework) != 1 or set(placeholder_ids(homework[0].content_markdown)) != expected:
+                    errors.append("The homework slide must include exactly the planned homework references.")
+                elif task["description"] not in homework[0].content_markdown:
+                    errors.append("The homework slide changes or omits the planned homework instruction.")
         for slide in plan.slides:
             if slide.planned_activity_id and slide.planned_activity_id not in activity_ids:
                 errors.append(

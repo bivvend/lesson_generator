@@ -72,6 +72,10 @@ class LessonContext(BaseModel):
     learning_objectives: list[str]
     activities: list[dict]
     homework: str | None
+    homework_task: dict | None = None
+    booklet_first: bool = False
+    planner_requirements: dict = Field(default_factory=dict)
+    planner_bindings: list[dict] = Field(default_factory=list)
     assessment: str | None
     teacher_notes: str | None
     teacher_planning_instructions: list[str]

@@ -1,6 +1,5 @@
 import hashlib
 import json
-import time
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -9,17 +8,18 @@ from openai import OpenAI
 from openai.lib._parsing import type_to_response_format_param
 from pydantic import ValidationError
 
-from .config import MODEL
-from .planning_config import ADMINISTRATION_MINUTES
+from .booklet_planning import inventory, review_plan
+from .config import MODEL, PROJECT_ROOT
+from .planning_config import ADMINISTRATION_MINUTES, DISMISSAL_MINUTES, MAX_HOMEWORK_MINUTES
 from .planning_extractors import PlanningExtractor
 from .planning_models import PlanningContext, TopicLessonPlan
 from .planning_prompts import PLANNING_PROMPT
+from .planner_requirements import requirements_for_slot
 
 
 class PlanningAgent:
     def __init__(self, extractor: PlanningExtractor):
         self.extractor = extractor
-        self.client = OpenAI()
 
     @staticmethod
     def load_json(path: Path) -> dict[str, Any]:
@@ -83,6 +83,8 @@ class PlanningAgent:
                     for point in specification_analysis.get("points", [])
                     if point.get("reference")
                 ]
+            else:
+                warnings.append(f"Requested specification analysis file is missing: {specification_analysis_path}")
 
         if not departmental_weeks:
             warnings.append(
@@ -248,47 +250,66 @@ class PlanningAgent:
     def create_plan(
         self,
         context: PlanningContext,
-    ) -> tuple[TopicLessonPlan, list[str], Any]:
-        started_at = time.perf_counter()
+    ) -> tuple[TopicLessonPlan, list[str], list[Any]]:
         response_format = type_to_response_format_param(
             TopicLessonPlan
         )["json_schema"]
-        response = self.client.responses.create(
-            model=MODEL,
-            instructions=PLANNING_PROMPT,
-            input=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "input_text",
-                            "text": context.model_dump_json(indent=2),
-                        }
-                    ],
-                }
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "strict": True,
-                    "name": response_format["name"],
-                    "schema": response_format["schema"],
-                }
-            },
-            max_output_tokens=24000,
-            store=False,
-        )
-        if response.status != "completed":
-            raise RuntimeError(
-                f"Lesson planning incomplete: {response.incomplete_details}"
+        items, citations = inventory(context)
+        payload = context.model_dump(mode="json", exclude={"booklet_analyses"})
+        payload["planner_requirements_by_slot"] = {
+            slot.slot_id: requirements_for_slot(slot) for slot in context.lesson_slots if slot.available
+        }
+        payload["booklet_inventory"] = [
+            {"id": ref, **item, "citation": citations[ref]["display_reference"]}
+            for ref, item in items.items()
+        ]
+        payload["timing"] = {
+            "dismissal_minutes_each_lesson": DISMISSAL_MINUTES,
+            "administration_minutes_each_lesson": ADMINISTRATION_MINUTES,
+            "homework_minutes_limit": MAX_HOMEWORK_MINUTES,
+            "available_lessons": sum(slot.available for slot in context.lesson_slots),
+            "available_activity_minutes": sum(max(0, slot.duration_minutes - DISMISSAL_MINUTES - ADMINISTRATION_MINUTES)
+                                              for slot in context.lesson_slots if slot.available),
+        }
+        style = (PROJECT_ROOT / "prompts" / "lesson_planning_style.txt").read_text(encoding="utf-8")
+        messages = [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+        client = OpenAI()
+        responses = []
+        for attempt in range(2):
+            response = client.responses.create(
+                model=MODEL,
+                instructions=PLANNING_PROMPT + "\n\n" + style,
+                input=messages,
+                text={"format": {"type": "json_schema", "strict": True,
+                                 "name": response_format["name"], "schema": response_format["schema"]}},
+                max_output_tokens=24000,
+                store=False,
             )
-        try:
-            plan = TopicLessonPlan.model_validate_json(response.output_text)
-        except ValidationError as exc:
-            raise RuntimeError(
-                "The lesson planner returned invalid structured output."
-            ) from exc
-        warnings = self.validate_plan(plan, context)
-        plan.warnings.extend(warnings)
-        return plan, warnings, response
+            responses.append(response)
+            if response.status != "completed":
+                raise RuntimeError(f"Lesson planning incomplete: {response.incomplete_details}")
+            try:
+                plan = TopicLessonPlan.model_validate_json(response.output_text)
+            except ValidationError as exc:
+                raise RuntimeError("The lesson planner returned invalid structured output.") from exc
+
+            plan.booklet_first = True
+            plan.enforce_planner_requirements = True
+            review = review_plan(plan, context)
+            if not review["errors"] or attempt == 1:
+                warnings = list(dict.fromkeys(self.validate_plan(plan, context) + review["warnings"]))
+                plan.warnings = list(dict.fromkeys(plan.warnings + warnings))
+                return plan, warnings, responses
+
+            print(f"Draft has {len(review['errors'])} hard validation errors; requesting one targeted correction.", flush=True)
+            messages.extend([
+                {"role": "assistant", "content": response.output_text},
+                {"role": "user", "content": (
+                    "Return the complete corrected topic plan. Fix every hard validation error below. "
+                    "Preserve valid allocations, workbook instructions, and timetable slots. Where an item "
+                    "is both assigned and omitted, decide which is actually intended; do not claim both. "
+                    "Do not change unrelated parts of the plan.\n"
+                    + "\n".join(f"- {error}" for error in review["errors"])
+                )},
+            ])
 

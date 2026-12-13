@@ -4,6 +4,7 @@ from typing import Any
 
 from .booklet_display import resolve_booklet_references
 from .lesson_visuals import rank_visuals
+from .planner_requirements import requirements_for_slot
 from .config import BOOKLET_PDF_PAGE_FALLBACK
 
 from .powerpoint_generation_models import LessonContext
@@ -102,6 +103,9 @@ class LessonContextBuilder:
                 booklet_refs.add(self._qualified(booklet_id, element_id))
             for question_id in activity.get("question_ids", []):
                 booklet_refs.add(self._qualified(booklet_id, question_id))
+        homework_task = lesson.get("homework_task")
+        if homework_task:
+            booklet_refs.update(homework_task["element_ids"] + homework_task["question_ids"])
 
         relevant_booklet_content: list[dict[str, Any]] = []
         resolved_booklet_references = resolve_booklet_references(
@@ -191,6 +195,10 @@ class LessonContextBuilder:
             learning_objectives=lesson.get("learning_objectives", []),
             activities=lesson.get("activities", []),
             homework=lesson.get("homework"),
+            homework_task=homework_task,
+            booklet_first=plan.get("booklet_first", False),
+            planner_requirements=requirements_for_slot(slot),
+            planner_bindings=lesson.get("planner_bindings", []),
             assessment=lesson.get("assessment"),
             teacher_notes=lesson.get("teacher_notes"),
             teacher_planning_instructions=planning.get(

@@ -17,6 +17,8 @@ from src.config import (
 )
 from src.lesson_context_builder import LessonContextBuilder
 from src.lesson_visuals import visual_review
+from src.booklet_planning import review_plan
+from src.planning_models import PlanningContext, TopicLessonPlan
 from src.powerpoint_generation_models import LessonSlidePlan
 from src.powerpoint_models import ResourceCatalogue
 from src.powerpoint_renderer import PowerPointRenderer
@@ -96,6 +98,13 @@ def main() -> None:
         args.resource_catalogue.read_text(encoding="utf-8")
     )
     plan_data = json.loads(args.lesson_plan.read_text(encoding="utf-8"))
+    if plan_data.get("booklet_first") or plan_data.get("enforce_planner_requirements"):
+        review = review_plan(
+            TopicLessonPlan.model_validate(plan_data),
+            PlanningContext.model_validate_json(args.planning_context.read_text(encoding="utf-8")),
+        )
+        if review["errors"]:
+            raise ValueError("Fix hard topic planning errors before generating slides: " + "; ".join(review["errors"]))
     if args.class_name and plan_data.get("class_name") != args.class_name:
         raise ValueError(
             f"Lesson plan class is {plan_data.get('class_name')!r}, "
