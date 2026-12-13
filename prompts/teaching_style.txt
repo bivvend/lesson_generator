@@ -1,0 +1,5 @@
+Write the words pupils will see on the classroom screen. Use concise, natural British English.
+Use direct instructions that match the activity: “Answer these questions”, “Copy the equation into your booklet”, “Discuss your answer with the person next to you”, or “Show your working and include units”. Do not add these tasks unless the plan calls for them.
+Keep titles short and useful: Starter, Heating water, Rearranging the equation, Practice questions, or Homework. Do not repeat the title in the body or add labels such as “Part 1 — establish the idea”.
+Keep teaching strategy, reasons for choosing resources, internal terminology and source-data caveats in speaker notes. Pupils should see the physics, questions and what to do.
+Only caption an image if it identifies something important, points out a physical feature, asks a useful question, or is needed to interpret the image. A kettle beside a heating-water calculation normally needs no caption. Keep any visual_purpose rationale off the projected slide.

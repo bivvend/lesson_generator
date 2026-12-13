@@ -92,9 +92,9 @@ class PowerPointAgent:
                     for question in element.get("questions", []):
                         question_id = question.get("id")
                         if element_id and question_id:
-                            references.add(
-                                f"{booklet_id}:{element_id}-{question_id}"
-                            )
+                            # Question IDs are already globally meaningful
+                            # within the booklet (for example S002-E004-Q008).
+                            references.add(f"{booklet_id}:{question_id}")
         return references
 
     @staticmethod

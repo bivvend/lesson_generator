@@ -1,0 +1,19 @@
+{
+  "slide_width_inches": 13.333,
+  "slide_height_inches": 7.5,
+  "font_family": "Aptos",
+  "title_size_pt": 28,
+  "body_size_pt": 18,
+  "minimum_body_size_pt": 14,
+  "math_dpi": 300,
+  "math_size_pt": 22,
+  "math_font": "stix",
+  "small_size_pt": 11,
+  "margin_inches": 0.45,
+  "gap_inches": 0.25,
+  "title_colour": "17365D",
+  "body_colour": "1F1F1F",
+  "accent_colour": "2F75B5",
+  "background_colour": "FFFFFF",
+  "footer_colour": "666666"
+}

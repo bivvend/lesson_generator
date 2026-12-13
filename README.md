@@ -94,3 +94,58 @@ reused by source hash. PowerPoint COM rendering requires Microsoft PowerPoint
 and `pywin32`; without it, structural extraction still completes but rendered
 previews are unavailable. Animation metadata, embedded media, equation
 fidelity and complex composite-diagram interpretation may be incomplete.
+
+## Lesson PowerPoint generation
+
+After a lesson plan and resource catalogue exist, generate one lesson as an
+editable presentation:
+
+```powershell
+python generate_powerpoints.py `
+  --topic Heat `
+  --class 10-O `
+  --lesson 7
+```
+
+Use `--all-lessons` to process the complete plan, `--plan-only` to create and
+validate `slide_plan.json` without rendering, or `--render-only` to render an
+existing slide plan without an API call. Add `--force` to regenerate existing
+outputs. Generated lessons are stored below
+`D:/lesson_generator_data/output/Heat/generated_lessons/<class>/` with the
+slide plan, editable PowerPoint, metadata and validation results.
+
+The generation prompt is editable at `prompts/slide_generation.txt` and
+renderer settings are in `prompts/visual_config.json`. The initial renderer
+uses editable text boxes, native lists and tables, and local images.
+Simple mathematics remains editable; complex expressions use 300 DPI
+MathText images. Use a separate display block for each calculation step.
+Boxed answers retain the maths without the border. Unsupported expressions
+are flagged on the slide and kept verbatim in the speaker notes and validation log.
+
+Booklet citations use the printed page and original question label.
+If the printed page is unknown, `BOOKLET_PDF_PAGE_FALLBACK` in
+`src/config.py` controls whether a labelled PDF page is shown instead.
+Validation reports uncertain or unverified citations. Use `--render-only`
+to apply rendering fixes to a saved plan without another API call.
+
+Use one `{{booklet:ID1,ID2}}` placeholder for a set of assigned questions.
+The renderer groups verified references by booklet and page and only uses
+a number range when every question in it is assigned. Edit
+`prompts/teaching_style.txt` to refine projected language independently of
+the slide generation instructions.
+
+The renderer does not copy whole slides or support
+animations, interactive elements, embedded media, advanced templates or
+native editable PowerPoint equations.
+
+Visual selection ranks booklet and specification matches alongside concept,
+activity and source-slide text. Set the candidate limit and soft coverage target
+in `src/config.py`. Validation reports which visuals were offered, selected,
+rendered or unavailable; equation images do not count toward coverage.
+
+For composites, place a reviewed `visual_regions.json` next to the resource
+catalogue, or pass `--visual-regions PATH`. Map a resource ID to
+`[left, top, right, bottom]` in fractions of the source preview. Review the
+region against the preview before using it: the renderer crops the existing
+PowerPoint-rendered PNG and does not assume its component shapes can be
+reused independently. Source presentations and extracted originals stay unchanged.
