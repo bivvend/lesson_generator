@@ -71,3 +71,26 @@ D:/lesson_generator_data/
 
 Change `DATA_ROOT` or `DATA_TOPIC` in `src/config.py` when using a different
 external location or topic.
+
+## PowerPoint resource analysis
+
+PowerPoint analysis is a separate workflow and does not generate or modify
+presentations. Put source presentations in the configured topic input folder
+and run deterministic extraction first:
+
+```powershell
+python analyse_powerpoints.py `
+  --input-dir D:/lesson_generator_data/input/Heat `
+  --topic Heat `
+  --booklet-analysis D:/lesson_generator_data/output/Heat/analysis/shc_booklet/analysis.json `
+  --extract-only
+```
+
+Extraction writes presentation metadata, original embedded image assets and
+rendered slide previews to `D:/lesson_generator_data/output/Heat/powerpoints`.
+Remove `--extract-only` to run independent AI batches of 12 slides and create
+`resource_catalogue.json`. Unchanged presentations and completed batches are
+reused by source hash. PowerPoint COM rendering requires Microsoft PowerPoint
+and `pywin32`; without it, structural extraction still completes but rendered
+previews are unavailable. Animation metadata, embedded media, equation
+fidelity and complex composite-diagram interpretation may be incomplete.
