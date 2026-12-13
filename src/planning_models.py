@@ -1,9 +1,7 @@
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
-
-from .planner_requirements import no_homework
+from pydantic import BaseModel
 
 
 class LessonSlot(BaseModel):
@@ -86,40 +84,17 @@ class PlanningContext(BaseModel):
     warnings: list[str]
 
 
-AllocationCategory = Literal[
-    "modelled", "guided", "independent", "homework", "practical",
-    "feedback", "extension", "revision", "assessment", "omitted", "unallocated",
-]
-
-
-class BookletAllocation(BaseModel):
-    category: AllocationCategory
-    pupils_complete: bool
-
-
 class HomeworkTask(BaseModel):
     description: str
     element_ids: list[str]
     question_ids: list[str]
-    estimated_minutes: int
+    estimated_minutes: int | None
     required_resources: list[str]
-    set_slot_id: str
     due_slot_id: str | None
     due_date: date | None
     purpose: str
     requires_booklet: bool
     alternative_copy: str | None
-
-
-class BookletOmission(BaseModel):
-    reference: str
-    reason: str
-
-
-class PlannerBinding(BaseModel):
-    requirement_id: str
-    target: Literal["activity", "homework", "teacher_notes"]
-    activity_id: str | None
 
 
 class PlannedActivity(BaseModel):
@@ -138,12 +113,11 @@ class PlannedActivity(BaseModel):
         "other"
     ]
     estimated_duration_minutes: int
-    booklet_id: str | None
     element_ids: list[str]
     question_ids: list[str]
     description: str
-    lesson_slot_id: str
-    booklet_allocation: BookletAllocation | None = None
+    pupils_complete: bool
+
 
 
 class PlannedLesson(BaseModel):
@@ -151,22 +125,13 @@ class PlannedLesson(BaseModel):
     lesson_title: str
     learning_objectives: list[str]
     specification_references: list[str]
-    booklet_id: str | None
-    booklet_page_numbers: list[int]
     activities: list[PlannedActivity]
     required_equipment: list[str]
-    homework: str | None
     assessment: str | None
     teacher_notes: str | None
     homework_task: HomeworkTask | None = None
     collect_booklets: bool = False
     return_booklets: bool = False
-    planner_bindings: list[PlannerBinding] = Field(default_factory=list)
-
-    @field_validator("homework", mode="before")
-    @classmethod
-    def normalize_homework(cls, value):
-        return None if isinstance(value, str) and no_homework(value) else value
 
 
 class TopicLessonPlan(BaseModel):
@@ -174,12 +139,6 @@ class TopicLessonPlan(BaseModel):
     year_group: str | None
     topic: str
     planned_lessons: list[PlannedLesson]
-    covered_specification_references: list[str]
-    uncovered_specification_references: list[str]
-    unused_booklet_elements: list[str]
     missing_resources: list[str]
     departures_from_sow: list[str]
     warnings: list[str]
-    booklet_first: bool = False
-    enforce_planner_requirements: bool = False
-    booklet_omissions: list[BookletOmission] = Field(default_factory=list)

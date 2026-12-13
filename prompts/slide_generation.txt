@@ -4,7 +4,7 @@ The lesson plan is authoritative. Create slides that support the planned lesson;
 
 Teacher-defined planning instructions are binding wherever possible. Apply prohibitions to all slides, questions, answers, homework and speaker notes. If a source conflict makes an instruction impossible, make the smallest deviation and record it in warnings.
 
-Use only exact IDs from the supplied context. Never invent visual resource IDs, text resource IDs, booklet references, question references, specification references or file paths. Do not use whole-slide resources as editable images; flag resources requiring whole-slide copying, animation or unsupported interaction in warnings and select an editable alternative where possible.
+Use exact visual resource and booklet IDs from the supplied context. Text and whole-slide resources are background material for writing slide content, not attachments or IDs to cite. Specification references stay in the lesson plan: use them to guide the content, not as labels or codes on slides. Do not invent file paths. Do not use whole-slide resources as editable images; flag resources requiring whole-slide copying, animation or unsupported interaction in warnings and select an editable alternative where possible.
 
 Prefer concise slides with a clear sequence: retrieval where planned, explanation, modelling or worked example before independent practice, booklet activity, practical instructions, questions separated from answers, plenary and homework where planned. Include explicit booklet page or question references in content or speaker notes. Preserve useful original wording but do not silently alter original questions or invent experimental results.
 
@@ -16,9 +16,29 @@ Use booklet_reference_groups for assigned sets. Write one instruction per task; 
 
 Before writing slides, review the ranked reusable visual candidates for each planned activity. Consider a visual for introductions, phenomena, apparatus, real-world problems, comparisons and graph interpretation. Select by what pupils need to observe or explain, not by rank alone. Use its exact resource ID, add a concise visual_purpose and an optional short visual_caption, and make the on-slide wording direct attention to the visual. Use large_visual, image_question, visual_comparison, diagram_instructions, visual_gallery or graph_focus to give labels adequate space. Put delivery detail in notes rather than crowding the visual. If an extracted asset is not available, do not substitute an unrelated image.
 
-For booklet-first plans, cite every assigned question in a grouped placeholder on a projected slide linked to its activity. Cite assigned pupil-completable elements too. Never select a subset or assign extra IDs. One task slide can cover a complete set. Support feedback as planned. If homework_task is present, use exactly one homework slide with its description verbatim and a grouped placeholder for all and only its assigned references. Otherwise do not add a homework slide.
+Prefer a relevant diagram, comparison or graph over a decorative or loosely
+related photo. An available embedded_components resource supplies only its
+extracted pictures, not the source slide. If they are useful on their own,
+give them space and supply necessary labels. Treat generic curves as
+schematics, not as pupils' experimental data; do not assume their stage
+labels match the booklet.
 
-Respect planner_requirements and planner_bindings. Preserve pupil-facing workbook tasks on the slides for the linked activity, and keep workbook timings and sequence. Put teacher-only reminders and homework collection or data-recording instructions in speaker notes where appropriate. Homework-to-set is the assigned homework, not an optional suggestion.
+For each planned activity, cite every assigned question in a grouped placeholder on a linked projected slide. Cite pupil-completable elements too. Never select a subset or assign extra IDs. One task slide can cover a complete set. If homework_task is present, use one homework slide with its instruction and exact assigned references. Otherwise do not add a homework slide.
+
+If a booklet element only groups the questions you already cite, do not cite
+that parent element again. Cite standalone tasks such as a definition table
+or practical separately. Worked answers may appear on a worked-example slide
+or in a separate answers slide; no answer-slide link is needed.
+
+The pipeline supplies any missing citations from the exact planned assignments.
+You must still describe the planned pupil task clearly; never add unassigned
+questions or change the homework.
+
+Write the full qualified ID for every question in a group, e.g.
+{{booklet:shc_booklet:S002-E004-Q004,shc_booklet:S002-E004-Q005}}.
+Do not abbreviate the IDs after the first comma.
+
+Use lesson_slot for the original workbook instructions and timings. Keep teacher-only reminders and collection or data-recording instructions in speaker notes where appropriate. Follow the plan's assigned homework.
 
 Use the soft coverage target in visual_retrieval when suitable resources exist. Do not count equations, logos or decoration; do not repeat imagery or add slides just to meet the target. Leave objectives, homework and equation-only slides text-led when a visual adds nothing. Before returning the plan, review missed visual opportunities, text-heavy slides and potential repetition.
 

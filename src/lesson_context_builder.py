@@ -4,7 +4,8 @@ from typing import Any
 
 from .booklet_display import resolve_booklet_references
 from .lesson_visuals import rank_visuals
-from .planner_requirements import requirements_for_slot
+from .planning_models import TopicLessonPlan
+from .booklet_planning import is_student_element
 from .config import BOOKLET_PDF_PAGE_FALLBACK
 
 from .powerpoint_generation_models import LessonContext
@@ -36,19 +37,12 @@ class LessonContextBuilder:
         return json.loads(path.read_text(encoding="utf-8"))
 
     @staticmethod
-    def _qualified(booklet_id: str | None, value: str) -> str:
-        if ":" in value or not booklet_id:
-            return value
-        return f"{booklet_id}:{value}"
-
-    @staticmethod
     def _compact_lesson(lesson: dict[str, Any]) -> dict[str, Any]:
         return {
             "lesson_slot_id": lesson.get("lesson_slot_id"),
             "lesson_title": lesson.get("lesson_title"),
             "learning_objectives": lesson.get("learning_objectives", []),
             "specification_references": lesson.get("specification_references", []),
-            "booklet_page_numbers": lesson.get("booklet_page_numbers", []),
         }
 
     def select_lesson(
@@ -73,7 +67,7 @@ class LessonContextBuilder:
 
     def build(self, lesson_identifier: str) -> LessonContext:
         planning = self.load(self.planning_context_path)
-        plan = self.load(self.lesson_plan_path)
+        plan = TopicLessonPlan.model_validate(self.load(self.lesson_plan_path)).model_dump(mode="json")
         catalogue = self.load(self.catalogue_path)
         index, lesson = self.select_lesson(plan, lesson_identifier)
 
@@ -98,11 +92,7 @@ class LessonContextBuilder:
         booklet_refs: set[str] = set()
         specification_refs = set(lesson.get("specification_references", []))
         for activity in lesson.get("activities", []):
-            booklet_id = activity.get("booklet_id")
-            for element_id in activity.get("element_ids", []):
-                booklet_refs.add(self._qualified(booklet_id, element_id))
-            for question_id in activity.get("question_ids", []):
-                booklet_refs.add(self._qualified(booklet_id, question_id))
+            booklet_refs.update(activity["element_ids"] + activity["question_ids"])
         homework_task = lesson.get("homework_task")
         if homework_task:
             booklet_refs.update(homework_task["element_ids"] + homework_task["question_ids"])
@@ -137,6 +127,7 @@ class LessonContextBuilder:
                         relevant_booklet_content.append({
                             "booklet_id": booklet_id,
                             "section_id": section.get("id"),
+                            "standalone_activity": is_student_element(element),
                             "element": {
                                 key: value for key, value in element.items()
                                 if key in {
@@ -194,11 +185,7 @@ class LessonContextBuilder:
             lesson_slot=slot,
             learning_objectives=lesson.get("learning_objectives", []),
             activities=lesson.get("activities", []),
-            homework=lesson.get("homework"),
             homework_task=homework_task,
-            booklet_first=plan.get("booklet_first", False),
-            planner_requirements=requirements_for_slot(slot),
-            planner_bindings=lesson.get("planner_bindings", []),
             assessment=lesson.get("assessment"),
             teacher_notes=lesson.get("teacher_notes"),
             teacher_planning_instructions=planning.get(

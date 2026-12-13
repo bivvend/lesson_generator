@@ -8,6 +8,8 @@ from pathlib import Path
 from src.config import (
     ANALYSIS_DIR,
     DATA_TOPIC,
+    MODEL,
+    PROJECT_ROOT,
     GENERATED_POWERPOINT_OUTPUT_DIR,
     PLANNING_OUTPUT_DIR,
     POWERPOINT_OUTPUT_DIR,
@@ -38,6 +40,10 @@ def safe_name(value: str) -> str:
 
 def discover_booklets() -> list[Path]:
     return sorted(ANALYSIS_DIR.glob("*/analysis.json"))
+
+
+def cache_key(payload: dict) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def main() -> None:
@@ -98,13 +104,12 @@ def main() -> None:
         args.resource_catalogue.read_text(encoding="utf-8")
     )
     plan_data = json.loads(args.lesson_plan.read_text(encoding="utf-8"))
-    if plan_data.get("booklet_first") or plan_data.get("enforce_planner_requirements"):
-        review = review_plan(
-            TopicLessonPlan.model_validate(plan_data),
-            PlanningContext.model_validate_json(args.planning_context.read_text(encoding="utf-8")),
-        )
-        if review["errors"]:
-            raise ValueError("Fix hard topic planning errors before generating slides: " + "; ".join(review["errors"]))
+    review = review_plan(
+        TopicLessonPlan.model_validate(plan_data),
+        PlanningContext.model_validate_json(args.planning_context.read_text(encoding="utf-8")),
+    )
+    if review["errors"]:
+        raise ValueError("Fix hard topic planning errors before generating slides: " + "; ".join(review["errors"]))
     if args.class_name and plan_data.get("class_name") != args.class_name:
         raise ValueError(
             f"Lesson plan class is {plan_data.get('class_name')!r}, "
@@ -127,7 +132,7 @@ def main() -> None:
         lesson_identifiers = [args.lesson]
 
     renderer = None if args.plan_only else PowerPointRenderer(SLIDE_VISUAL_CONFIG_PATH)
-    agent = None if args.render_only else SlideGenerationAgent(SLIDE_GENERATION_PROMPT_PATH)
+    agent = None
     for identifier in lesson_identifiers:
         context = builder.build(identifier)
         lesson_index, lesson = builder.select_lesson(plan_data, identifier)
@@ -142,30 +147,37 @@ def main() -> None:
         pptx_path = lesson_dir / "lesson.pptx"
         validation_path = lesson_dir / "validation.json"
         metadata_path = lesson_dir / "metadata.json"
-        (lesson_dir / "lesson_context.json").write_text(
-            context.model_dump_json(indent=2), encoding="utf-8"
+        previous = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        plan_key = cache_key({
+            "lesson": context.model_dump(mode="json", exclude={"source_paths"}),
+            "model": MODEL,
+            "prompt": file_hash(SLIDE_GENERATION_PROMPT_PATH),
+            "style": file_hash(PROJECT_ROOT / "prompts" / "teaching_style.txt"),
+        })
+        cached = (
+            not args.force
+            and slide_plan_path.is_file()
+            and previous.get("slide_plan_key") == plan_key
+            and previous.get("slide_plan_hash") == file_hash(slide_plan_path)
         )
 
-        if args.render_only:
+        if args.render_only or cached:
             if not slide_plan_path.is_file():
                 raise FileNotFoundError(slide_plan_path)
             slide_plan = LessonSlidePlan.model_validate_json(
                 slide_plan_path.read_text(encoding="utf-8")
             )
-            generation_metadata = {"render_only": True}
+            generation_metadata = previous.get("generation", {})
         else:
             if slide_plan_path.is_file() and not args.force:
-                slide_plan = LessonSlidePlan.model_validate_json(
-                    slide_plan_path.read_text(encoding="utf-8")
-                )
-                generation_metadata = {"reused_slide_plan": True}
-            else:
-                print(f"Generating slide plan for lesson {identifier}...")
-                slide_plan, generation_metadata = agent.generate(context)
-                slide_plan_path.write_text(
-                    slide_plan.model_dump_json(indent=2), encoding="utf-8"
-                )
+                print(f"Cached slides for lesson {identifier} do not match the current inputs.")
+            print(f"Generating slide plan for lesson {identifier}...")
+            if agent is None:
+                agent = SlideGenerationAgent(SLIDE_GENERATION_PROMPT_PATH)
+            slide_plan, generation_metadata = agent.generate(context)
 
+        slide_plan = SlidePlanValidator.qualify_booklet_placeholders(slide_plan, context)
+        slide_plan = SlidePlanValidator.attach_assigned_booklet_refs(slide_plan, context)
         validation = SlidePlanValidator.validate(slide_plan, context, catalogue)
         validation.warnings.extend(visual_review(slide_plan, context))
         validation.visual_usage = {
@@ -178,6 +190,23 @@ def main() -> None:
                 validation.model_dump_json(indent=2), encoding="utf-8"
             )
             raise ValueError("; ".join(validation.errors))
+        if not args.render_only and not cached:
+            slide_plan_path.write_text(slide_plan.model_dump_json(indent=2), encoding="utf-8")
+        slide_plan_hash = file_hash(slide_plan_path)
+        rendered_key = cache_key({
+            "slide_plan": slide_plan_hash, "lesson": plan_key,
+            "visual_config": file_hash(SLIDE_VISUAL_CONFIG_PATH),
+            "catalogue": file_hash(args.resource_catalogue),
+            "visual_regions": file_hash(regions_path),
+        })
+        cache_metadata = {
+            "slide_plan_key": plan_key if not args.render_only or cached else None,
+            "slide_plan_hash": slide_plan_hash,
+            "rendered_key": previous.get("rendered_key"),
+        }
+        (lesson_dir / "lesson_context.json").write_text(
+            context.model_dump_json(indent=2), encoding="utf-8"
+        )
         if args.plan_only:
             validation_path.write_text(
                 validation.model_dump_json(indent=2), encoding="utf-8"
@@ -191,6 +220,7 @@ def main() -> None:
                         "lesson_index": lesson_index + 1,
                         "lesson_slot_id": context.lesson_slot_id,
                         "plan_only": True,
+                        **cache_metadata,
                         "input_hashes": {
                             "planning_context": file_hash(args.planning_context),
                             "lesson_plan": file_hash(args.lesson_plan),
@@ -206,7 +236,7 @@ def main() -> None:
             )
             print(f"Saved slide plan to {slide_plan_path}")
             continue
-        if pptx_path.is_file() and not args.force and not args.render_only:
+        if pptx_path.is_file() and cached and previous.get("rendered_key") == rendered_key and not args.render_only:
             print(f"Skipping existing presentation: {pptx_path}")
             continue
         render_validation = renderer.render(
@@ -235,6 +265,8 @@ def main() -> None:
             validation.model_dump_json(indent=2), encoding="utf-8"
         )
         metadata = {
+            **cache_metadata,
+            "rendered_key": rendered_key if not validation.errors else None,
             "topic": args.topic,
             "class_name": class_name,
             "lesson_identifier": identifier,

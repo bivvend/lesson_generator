@@ -13,7 +13,7 @@ def terms(text):
 
 
 def visual_inventory(catalogue, regions=None):
-    """Return validated image placements. A composite needs a reviewed region."""
+    """Prefer reviewed crops; otherwise use intact embedded pictures, not entire slides."""
     assets = {asset["asset_id"]: asset for asset in catalogue["assets"]}
     slides = {slide["slide_id"]: slide for slide in catalogue["slides"]}
     inventory = {}
@@ -21,17 +21,33 @@ def visual_inventory(catalogue, regions=None):
         key = resource["resource_id"]
         paths = []
         region = (regions or {}).get(key)
+        suitability = resource["reuse_suitability"]
+        embedded_fallback = (
+            suitability == "preserve_whole_slide"
+            and resource["visual_kind"] == "composite_diagram"
+            and not re.search(r"\bincomplete\b", resource["title"], re.I)
+            and not re.search(
+                r"\b(?:redact|password|copyright|licen[cs]ing)\b",
+                " ".join(resource.get("quality_notes", []) + resource.get("uncertainties", [])),
+                re.I,
+            )
+        )
         if region is not None:
             if len(region) != 4 or not (0 <= region[0] < region[2] <= 1 and 0 <= region[1] < region[3] <= 1):
                 raise ValueError(f"Invalid reviewed visual region for {key}: {region}")
             preview = slides.get(resource["slide_id"], {}).get("rendered_preview_path")
             paths = [(preview, region)]
-        elif resource["reuse_suitability"] == "direct_reuse" and not re.search(
+        elif (suitability == "direct_reuse" or embedded_fallback) and not re.search(
             r"\b(?:logo|decorative background|watermark)\b", resource["title"], re.I
         ):
             for asset_id in resource["asset_ids"]:
                 asset = assets.get(asset_id, {})
                 if asset.get("asset_type") == "image":
+                    if embedded_fallback and (
+                        asset.get("slide_id") != resource["slide_id"]
+                        or any((asset.get("crop") or {}).values())
+                    ):
+                        continue
                     paths.append((asset.get("path"), None))
         pictures, failures = [], []
         for path, crop in paths:
@@ -42,6 +58,8 @@ def visual_inventory(catalogue, regions=None):
                 with Image.open(path) as image:
                     w, h = image.size
                     image.verify()
+                if region is None and embedded_fallback and min(w, h) < 200:
+                    continue
                 if crop:
                     w, h = round(w * (crop[2] - crop[0])), round(h * (crop[3] - crop[1]))
                 if w and h:
@@ -57,6 +75,8 @@ def visual_inventory(catalogue, regions=None):
         inventory[key] = {
             "images": pictures, "available": bool(pictures), "unavailable_reason": reason,
             "image_failures": failures,
+            "reuse_mode": ("reviewed_crop" if region is not None else
+                           "embedded_components" if embedded_fallback else "direct_image") if pictures else None,
         }
     return inventory
 
@@ -107,6 +127,11 @@ def rank_visuals(catalogue, lesson, topic, booklet_refs, booklet_content, region
                         visible_labels=resource.get("visible_labels", []),
                         original_slide_context={"title": source_title, "text": source_excerpt},
                         matching_terms=sorted(matches), activity_scores=activity_scores, relevance_score=score)
+        if availability["reuse_mode"] == "embedded_components":
+            resource["component_use_note"] = (
+                "Only the embedded pictures will render, in source order. "
+                "Provide any necessary labels separately; do not assume surrounding text or shapes are included."
+            )
         candidates.append(resource)
     ranked = sorted(candidates, key=lambda item: (-item["relevance_score"], item["resource_id"]))
     usable = [item for item in ranked if item["available"]]

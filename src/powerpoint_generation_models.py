@@ -44,11 +44,8 @@ class SlideSpec(BaseModel):
     visual_resource_ids: list[str] = Field(default_factory=list)
     visual_caption: str | None = None
     visual_purpose: str | None = None
-    text_resource_ids: list[str] = Field(default_factory=list)
     booklet_references: list[str] = Field(default_factory=list)
-    specification_references: list[str] = Field(default_factory=list)
     speaker_notes: str | None = None
-    associated_answer_slide_id: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -71,11 +68,7 @@ class LessonContext(BaseModel):
     lesson_slot: dict
     learning_objectives: list[str]
     activities: list[dict]
-    homework: str | None
     homework_task: dict | None = None
-    booklet_first: bool = False
-    planner_requirements: dict = Field(default_factory=dict)
-    planner_bindings: list[dict] = Field(default_factory=list)
     assessment: str | None
     teacher_notes: str | None
     teacher_planning_instructions: list[str]

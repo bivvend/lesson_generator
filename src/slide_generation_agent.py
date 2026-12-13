@@ -43,8 +43,6 @@ class SlideGenerationAgent:
             for field in ("question_ids", "element_ids"):
                 ids = []
                 for reference in activity.get(field, []):
-                    if ":" not in reference and activity.get("booklet_id"):
-                        reference = f"{activity['booklet_id']}:{reference}"
                     if reference in context.resolved_booklet_references:
                         ids.append(reference)
                 if ids:

@@ -2,6 +2,9 @@ import argparse
 import json
 import time
 from pathlib import Path
+from tempfile import mkdtemp
+
+from pydantic import ValidationError
 
 from src.planning_agent import PlanningAgent
 from src.config import PLANNING_OUTPUT_DIR
@@ -84,54 +87,47 @@ def main() -> None:
         return
 
     if args.review_plan:
-        plan = TopicLessonPlan.model_validate_json(args.review_plan.read_text(encoding="utf-8"))
-        warnings, responses = [], []
+        draft_path = args.review_plan
+        plan = TopicLessonPlan.model_validate_json(draft_path.read_text(encoding="utf-8"))
     else:
-        plan, warnings, responses = agent.create_plan(context)
+        response = agent.create_plan(context)
+        drafts = args.output_dir / "drafts"
+        drafts.mkdir(parents=True, exist_ok=True)
+        draft_dir = Path(mkdtemp(prefix="planning-", dir=drafts))
+        raw = response.output_text or ""
+        (draft_dir / "response.txt").write_text(raw, encoding="utf-8")
+        metadata.update({
+            "model": response.model, "response_id": response.id, "status": response.status,
+            "usage": response.usage.model_dump(mode="json") if response.usage else None,
+            "planning_seconds": round(time.perf_counter() - started_at, 2),
+        })
+        agent.save_context(context, draft_dir, metadata)
+        if response.status != "completed":
+            parser.exit(1, f"Planning response incomplete ({response.incomplete_details}); saved to {draft_dir}.\n")
+        try:
+            plan = TopicLessonPlan.model_validate_json(raw)
+        except ValidationError as exc:
+            parser.exit(1, f"Invalid planning response; raw text and metadata saved to {draft_dir}.\n{exc}\n")
+        draft_path = draft_dir / "lesson_plan.json"
+        draft_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+
     review = review_plan(plan, context)
-    response = responses[-1] if responses else None
+    warnings = review["warnings"]
     if review["errors"]:
         args.output_dir.mkdir(parents=True, exist_ok=True)
         failure = args.output_dir / "planning_failure.json"
         failure.write_text(
-            json.dumps(
-                {"errors": review["errors"], "warnings": review["warnings"],
-                 "attempts": [item.id for item in responses]},
-                indent=2, ensure_ascii=False,
-            ),
+            json.dumps({"draft": str(draft_path), "errors": review["errors"], "warnings": warnings},
+                       ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         for error in review["errors"]:
             print(f"  - {error}")
         parser.exit(1, f"Planning validation failed; no plan or context was replaced. See {failure}.\n")
+    metadata["planning_warnings"] = warnings
     agent.save_context(context, args.output_dir, metadata)
-    print(f"Saved planning context to {args.output_dir / 'planning_context.json'}")
-    write_reviews(plan, context, args.output_dir)
-    (args.output_dir / "lesson_plan.json").write_text(
-        plan.model_dump_json(indent=2),
-        encoding="utf-8",
-    )
-    metadata.update(
-        {
-            "model": response.model if response else None,
-            "response_id": response.id if response else None,
-            "planning_attempts": len(responses),
-            "attempt_usage": [
-                {"response_id": item.id, "usage": item.usage.model_dump(mode="json") if item.usage else None}
-                for item in responses
-            ],
-            "planning_warnings": warnings,
-            "usage": (
-                response.usage.model_dump(mode="json")
-                if response and response.usage else None
-            ),
-            "planning_seconds": round(time.perf_counter() - started_at, 2),
-        }
-    )
-    (args.output_dir / "metadata.json").write_text(
-        json.dumps(metadata, indent=2, default=str),
-        encoding="utf-8",
-    )
+    write_reviews(plan, context, args.output_dir, report=review)
+    (args.output_dir / "lesson_plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
     print(f"Saved lesson plan to {args.output_dir / 'lesson_plan.json'}")
     if warnings:
         print(f"Validation warnings: {len(warnings)}")

@@ -110,7 +110,9 @@ python generate_powerpoints.py `
 Use `--all-lessons` to process the complete plan, `--plan-only` to create and
 validate `slide_plan.json` without rendering, or `--render-only` to render an
 existing slide plan without an API call. Add `--force` to regenerate existing
-outputs. Generated lessons are stored below
+plans even when their inputs have not changed. Normal generation automatically
+rebuilds slides when the lesson inputs change.
+Generated lessons are stored below
 `D:/lesson_generator_data/output/Heat/generated_lessons/<class>/` with the
 slide plan, editable PowerPoint, metadata and validation results.
 
@@ -136,11 +138,11 @@ the slide generation instructions.
 
 ### Booklet-first topic planning
 
-Planning runs the same hard validation checks as PowerPoint generation
-before publishing. If the first draft fails, it sends one correction request
-with the specific validation errors. If the corrected draft still fails,
-`planning_failure.json` explains why and the existing plan and context are
-left untouched.
+Planning makes one model request. Each response is saved under `drafts/`
+with its metadata and input context before review. A valid draft becomes
+the published plan; if review fails, `planning_failure.json` points to
+the saved draft and the last published plan and context remain untouched.
+PowerPoint generation uses the same deterministic review.
 
 Review `topic_plan.md`, `booklet_coverage.json`, `homework_summary.json`
 and `planning_validation.json` before generating slides. Individual lesson
@@ -151,16 +153,13 @@ pupil work, not actual pupil completion or teacher-only modelling.
 
 Edit `prompts/lesson_planning_style.txt` for teaching preferences and
 `src/planning_config.py` for question timing, homework and dismissal
-assumptions. Inventory classification and prerequisite checks are
-heuristic: review unclear optional activities, source references, required
+assumptions. Review unclear optional activities, source references, required
 equipment and departmental requirements before teaching. Unallocated items
 are reported, not automatically moved to homework.
 
-New plans also track nonblank personal-planner entries against their original
-lesson slots. Check **Teacher’s workbook entries** in the lesson reports for
-the link to an activity, assigned homework, or teacher-only note. Missing or
-invalid links block slide generation for newly generated plans; saved legacy
-plans without those links are still readable.
+The lesson reports show **Teacher’s workbook entries** alongside each lesson
+so the teacher can check how the plan uses them. The model does not have to
+generate workbook bindings or repeat the worksheet text verbatim.
 
 The renderer does not copy whole slides or support
 animations, interactive elements, embedded media, advanced templates or

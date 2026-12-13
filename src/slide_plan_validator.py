@@ -1,12 +1,104 @@
 from pathlib import Path
 
-from .booklet_display import INTERNAL, placeholder_ids, reference_warnings
+from .booklet_display import INTERNAL, PLACEHOLDER, SHORT_QUESTION, placeholder_ids, reference_warnings
 
 from .powerpoint_generation_models import GenerationValidation, LessonContext, LessonSlidePlan
 from .powerpoint_models import ResourceCatalogue
 
 
 class SlidePlanValidator:
+    @staticmethod
+    def qualify_booklet_placeholders(plan: LessonSlidePlan, context: LessonContext) -> LessonSlidePlan:
+        """Resolve local shorthand only when the assigned task makes it unambiguous."""
+        activities = {activity["activity_id"]: activity for activity in context.activities}
+        slides = []
+        for slide in plan.slides:
+            task = context.homework_task if slide.slide_type == "homework" else activities.get(slide.planned_activity_id)
+            if not task:
+                slides.append(slide)
+                continue
+            allowed = set(task["question_ids"] + task["element_ids"])
+
+            def qualify(reference: str) -> str:
+                if SHORT_QUESTION.fullmatch(reference):
+                    matches = [ref for ref in allowed if ref.endswith("-" + reference)]
+                    if len(matches) == 1:
+                        return matches[0]
+                return reference
+
+            def rewrite(text: str) -> str:
+                return PLACEHOLDER.sub(
+                    lambda match: "{{booklet:" + ",".join(
+                        qualify(ref.strip()) for ref in match[1].split(",")
+                    ) + "}}",
+                    text,
+                )
+
+            title, content = rewrite(slide.title), rewrite(slide.content_markdown)
+            citations = placeholder_ids(title) + placeholder_ids(content)
+            refs = list(dict.fromkeys([
+                *(qualify(ref) for ref in slide.booklet_references),
+                *(ref for ref in citations if ref in allowed),
+            ]))
+            slides.append(slide.model_copy(update={
+                "title": title, "content_markdown": content, "booklet_references": refs,
+            }))
+        return plan.model_copy(update={"slides": slides})
+
+    @staticmethod
+    def attach_assigned_booklet_refs(plan: LessonSlidePlan, context: LessonContext) -> LessonSlidePlan:
+        """Use planned assignments for citations the model did not explicitly emit."""
+        slides = list(plan.slides)
+
+        def attach(indices: list[int], task: dict, *, complete: bool) -> None:
+            if not indices:
+                return  # Missing activities or homework still fail validation.
+            cited = {
+                ref for index in indices for ref in placeholder_ids(slides[index].content_markdown)
+            }
+            required = SlidePlanValidator.required_booklet_refs(
+                task, context.relevant_booklet_content, complete=complete,
+            )
+            missing = list(dict.fromkeys(
+                ref for ref in task["element_ids"] + task["question_ids"] if ref in required - cited
+            ))
+            if not missing:
+                return
+            target = next(
+                (index for index in indices if placeholder_ids(slides[index].content_markdown)),
+                indices[-1],
+            )
+            slide = slides[target]
+            citation = "{{booklet:" + ",".join(missing) + "}}"
+            slides[target] = slide.model_copy(update={
+                "content_markdown": slide.content_markdown.rstrip() + "\n\n**Booklet:** " + citation,
+                "booklet_references": list(dict.fromkeys(slide.booklet_references + missing)),
+            })
+
+        for activity in context.activities:
+            indices = [
+                index for index, slide in enumerate(slides)
+                if slide.planned_activity_id == activity["activity_id"] and slide.slide_type != "homework"
+            ]
+            attach(indices, activity, complete=activity["pupils_complete"])
+        if context.homework_task:
+            indices = [index for index, slide in enumerate(slides) if slide.slide_type == "homework"]
+            if len(indices) == 1:
+                attach(indices, context.homework_task, complete=True)
+        return plan.model_copy(update={"slides": slides})
+
+    @staticmethod
+    def required_booklet_refs(task: dict, content: list[dict], *, complete: bool) -> set[str]:
+        questions = set(task["question_ids"])
+        if not complete:
+            return questions
+        containers = {
+            f"{entry['booklet_id']}:{entry['element']['id']}"
+            for entry in content
+            if not entry.get("standalone_activity", True) and entry["questions"]
+        }
+        return questions | (set(task["element_ids"]) - containers)
+
     @staticmethod
     def validate(
         plan: LessonSlidePlan,
@@ -20,12 +112,10 @@ class SlidePlanValidator:
             set(context.booklet_references)
             | set(context.available_booklet_references)
         )
-        known_spec_refs = set(context.specification_references)
         visual_ids = {
             resource.resource_id
             for resource in catalogue.visual_resources + catalogue.whole_slide_resources
         }
-        text_ids = {resource.resource_id for resource in catalogue.text_resources}
         asset_by_id = {asset.asset_id: asset for asset in catalogue.assets}
         slide_ids = {slide.slide_id for slide in plan.slides}
         if len(slide_ids) != len(plan.slides):
@@ -40,37 +130,41 @@ class SlidePlanValidator:
         }
         for activity_id in sorted(activity_ids - represented_activities):
             errors.append(f"Planned activity is not represented: {activity_id}")
-        if context.booklet_first:
-            activity_order = {activity["activity_id"]: index for index, activity in enumerate(context.activities)}
-            sequence = [activity_order[slide.planned_activity_id] for slide in plan.slides
-                        if slide.planned_activity_id in activity_order and slide.slide_type != "homework"]
-            if sequence != sorted(sequence):
-                errors.append("Slide order changes the planned activity sequence.")
-            for activity in context.activities:
-                activity_id = activity["activity_id"]
-                allowed = set(activity["question_ids"] + activity["element_ids"])
-                slides = [slide for slide in plan.slides
-                          if slide.planned_activity_id == activity_id and slide.slide_type != "homework"]
-                cited = {ref for slide in slides for ref in placeholder_ids(slide.content_markdown)}
-                required = set(activity["question_ids"])
-                if (activity.get("booklet_allocation") or {}).get("pupils_complete"):
-                    required.update(activity["element_ids"])
-                if required - cited:
-                    errors.append(f"{activity_id}: projected task omits assigned booklet references: {', '.join(sorted(required - cited))}.")
-                if cited - allowed:
-                    errors.append(f"{activity_id}: projected task assigns unplanned booklet references.")
-                if any(set(slide.booklet_references) - allowed for slide in slides):
-                    errors.append(f"{activity_id}: slide links include booklet references outside this activity.")
-            homework = [slide for slide in plan.slides if slide.slide_type == "homework"]
-            task = context.homework_task
-            if not task and homework:
-                errors.append("Homework slide added where the lesson sets no homework.")
-            if task:
-                expected = set(task["element_ids"] + task["question_ids"])
-                if len(homework) != 1 or set(placeholder_ids(homework[0].content_markdown)) != expected:
-                    errors.append("The homework slide must include exactly the planned homework references.")
-                elif task["description"] not in homework[0].content_markdown:
-                    errors.append("The homework slide changes or omits the planned homework instruction.")
+        activity_order = {activity["activity_id"]: index for index, activity in enumerate(context.activities)}
+        sequence = [activity_order[slide.planned_activity_id] for slide in plan.slides
+                    if slide.planned_activity_id in activity_order and slide.slide_type != "homework"]
+        if sequence != sorted(sequence):
+            errors.append("Slide order changes the planned activity sequence.")
+        for activity in context.activities:
+            activity_id = activity["activity_id"]
+            allowed = set(activity["question_ids"] + activity["element_ids"])
+            slides = [slide for slide in plan.slides
+                      if slide.planned_activity_id == activity_id and slide.slide_type != "homework"]
+            cited = {ref for slide in slides for ref in placeholder_ids(slide.content_markdown)}
+            required = SlidePlanValidator.required_booklet_refs(
+                activity, context.relevant_booklet_content, complete=activity["pupils_complete"],
+            )
+            if required - cited:
+                errors.append(f"{activity_id}: projected task omits assigned booklet references: {', '.join(sorted(required - cited))}.")
+            if cited - allowed:
+                errors.append(f"{activity_id}: projected task assigns unplanned booklet references.")
+            if any(set(slide.booklet_references) - allowed for slide in slides):
+                errors.append(f"{activity_id}: slide links include booklet references outside this activity.")
+        homework = [slide for slide in plan.slides if slide.slide_type == "homework"]
+        task = context.homework_task
+        if not task and homework:
+            errors.append("Homework slide added where the lesson sets no homework.")
+        if task:
+            allowed = set(task["element_ids"] + task["question_ids"])
+            required = SlidePlanValidator.required_booklet_refs(
+                task, context.relevant_booklet_content, complete=True,
+            )
+            if len(homework) != 1:
+                errors.append("The lesson must have exactly one homework slide.")
+            else:
+                cited = set(placeholder_ids(homework[0].content_markdown))
+                if not required <= cited <= allowed or set(homework[0].booklet_references) - allowed:
+                    errors.append("The homework slide must cite the assigned questions and standalone tasks, without adding others.")
         for slide in plan.slides:
             if slide.planned_activity_id and slide.planned_activity_id not in activity_ids:
                 errors.append(
@@ -92,33 +186,9 @@ class SlidePlanValidator:
                         content, slide.booklet_references, context.resolved_booklet_references
                     )
                 )
-            for reference in slide.specification_references:
-                if known_spec_refs and reference not in known_spec_refs:
-                    errors.append(f"Unknown specification reference: {reference}")
             for resource_id in slide.visual_resource_ids:
                 if resource_id not in visual_ids:
                     errors.append(f"Unknown visual resource: {resource_id}")
-            for resource_id in slide.text_resource_ids:
-                if resource_id not in text_ids:
-                    errors.append(f"Unknown text resource: {resource_id}")
-            if slide.associated_answer_slide_id:
-                if slide.associated_answer_slide_id not in slide_ids:
-                    errors.append(
-                        f"Unknown answer slide: {slide.associated_answer_slide_id}"
-                    )
-                else:
-                    answer = next(
-                        item for item in plan.slides
-                        if item.slide_id == slide.associated_answer_slide_id
-                    )
-                    if answer.slide_type != "answers":
-                        errors.append(
-                            f"Associated answer is not an answers slide: {answer.slide_id}"
-                        )
-            if slide.slide_type == "answers" and not slide.associated_answer_slide_id:
-                warnings.append(
-                    f"Answers slide has no question link: {slide.slide_id}"
-                )
 
         for resource_id in plan.slides:
             for visual_id in resource_id.visual_resource_ids:
