@@ -177,6 +177,19 @@ def deduplicate_visuals(plan, context, catalogue):
             continue
         seen.update(identities)
         kept.add((index, key))
+    # Preserve a deliberate return to an opening visual in the plenary.
+    for index, slide in enumerate(plan.slides):
+        if slide.slide_type != "plenary" or not slide.visual_purpose:
+            continue
+        for key in slide.visual_resource_ids:
+            for earlier, opening in enumerate(plan.slides[:index]):
+                if opening.slide_type not in {"title", "retrieval_starter", "question"}:
+                    continue
+                if key in opening.visual_resource_ids:
+                    kept = {(position, resource) for position, resource in kept if resource != key}
+                    kept.add((earlier, key))
+                    kept.add((index, key))
+                    break
     slides, warnings = [], []
     for index, slide in enumerate(plan.slides):
         resources = [key for key in dict.fromkeys(slide.visual_resource_ids) if (index, key) in kept]

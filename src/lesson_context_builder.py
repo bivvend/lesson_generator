@@ -4,6 +4,7 @@ from typing import Any
 
 from .booklet_display import resolve_booklet_references
 from .lesson_visuals import rank_visuals, terms
+from .booklet_visuals import merge_booklet_visuals
 from .planning_models import TopicLessonPlan
 from .booklet_planning import is_student_element
 from .config import BOOKLET_PDF_PAGE_FALLBACK
@@ -105,10 +106,19 @@ class LessonContextBuilder:
             f"Lesson {lesson_identifier!r} was not found in {self.lesson_plan_path}"
         )
 
+    def build_catalogue(self) -> dict[str, Any]:
+        """Load the PowerPoint catalogue with booklet visuals added."""
+        catalogue = self.load(self.catalogue_path)
+        analyses: dict[str, tuple[dict[str, Any], Path]] = {}
+        for path in self.booklet_paths:
+            booklet_id = path.parent.name
+            analyses[booklet_id] = (self.load(path), path.parent)
+        return merge_booklet_visuals(catalogue, analyses)
+
     def build(self, lesson_identifier: str) -> LessonContext:
         planning = self.load(self.planning_context_path)
         plan = TopicLessonPlan.model_validate(self.load(self.lesson_plan_path)).model_dump(mode="json")
-        catalogue = self.load(self.catalogue_path)
+        catalogue = self.build_catalogue()
         index, lesson = self.select_lesson(plan, lesson_identifier)
 
         class_name = plan.get("class_name", planning.get("class_name", ""))
@@ -148,8 +158,12 @@ class LessonContextBuilder:
                     qualified_element = f"{booklet_id}:{element.get('id')}"
                     available_booklet_refs.add(qualified_element)
                     matching = qualified_element in booklet_refs
+                    element_questions = element.get("questions", [])
+                    has_assigned_questions = any(
+                        f"{booklet_id}:{question['id']}" in booklet_refs for question in element_questions
+                    )
                     questions = []
-                    for question in element.get("questions", []):
+                    for question in element_questions:
                         # Question IDs from booklet analysis already include
                         # their section/element prefix, e.g. S002-E004-Q008.
                         # Keep the same canonical form as planning_extractors.
@@ -158,10 +172,9 @@ class LessonContextBuilder:
                         if qualified_question in booklet_refs:
                             matching = True
                             questions.append(question)
-                        elif qualified_element in booklet_refs:
-                            # If an activity uses the whole element, expose
-                            # all of its questions so the slide agent can use
-                            # valid question references within that element.
+                        elif qualified_element in booklet_refs and not has_assigned_questions:
+                            # Keep context for whole-element tasks, but don't
+                            # expand an explicitly assigned subset.
                             questions.append(question)
                     if matching:
                         relevant_booklet_content.append({
@@ -224,6 +237,9 @@ class LessonContextBuilder:
             lesson_slot=slot,
             learning_objectives=lesson.get("learning_objectives", []),
             activities=lesson.get("activities", []),
+            required_equipment=lesson["required_equipment"],
+            collect_booklets=lesson["collect_booklets"],
+            return_booklets=lesson["return_booklets"],
             homework_task=homework_task,
             assessment=lesson.get("assessment"),
             teacher_notes=lesson.get("teacher_notes"),

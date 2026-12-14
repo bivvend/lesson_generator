@@ -32,6 +32,15 @@ class MarkScheme(BaseModel):
     pdf_page_numbers: list[int]
 
 
+class VisualBoundingBox(BaseModel):
+    """Normalised page coordinates with a top-left origin."""
+
+    x0: float = Field(ge=0, le=1)
+    y0: float = Field(ge=0, le=1)
+    x1: float = Field(ge=0, le=1)
+    y1: float = Field(ge=0, le=1)
+
+
 class VisualAsset(BaseModel):
     id: str
     pdf_page_number: int
@@ -51,6 +60,15 @@ class VisualAsset(BaseModel):
     essential_to_question: bool
     suitable_for_slide: bool
     can_be_recreated: bool
+    printed_page_number: str | None = None
+    bounding_box: VisualBoundingBox | None = None
+    asset_path: str | None = None
+    extraction_method: Literal[
+        "embedded_image",
+        "page_region",
+        "unavailable",
+    ] | None = None
+    extraction_warnings: list[str] = Field(default_factory=list)
 
 
 class BookletQuestion(BaseModel):

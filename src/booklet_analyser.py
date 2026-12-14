@@ -9,6 +9,7 @@ from openai.lib._parsing import type_to_response_format_param
 from pydantic import ValidationError
 
 from .models import BookletAnalysis
+from .booklet_visuals import extract_visual_assets
 from .prompts import BOOKLET_ANALYSIS_PROMPT
 from .config import (
     MODEL,
@@ -21,6 +22,8 @@ from .config import (
     SPECIFICATION_ANALYSIS_DIR,
     SPECIFICATION_PATH,
     RESPONSE_POLL_INTERVAL_SECONDS,
+    BOOKLET_VISUAL_DPI,
+    BOOKLET_VISUAL_PADDING,
 )
 
 
@@ -464,6 +467,14 @@ class BookletAnalyser:
                             f"{visual.pdf_page_number} "
                             f"for visual {visual.id}"
                         )
+                    if visual.bounding_box and not (
+                        visual.bounding_box.x0 < visual.bounding_box.x1
+                        and visual.bounding_box.y0 < visual.bounding_box.y1
+                    ):
+                        warnings.append(
+                            f"Invalid bounding box for visual {visual.id}; "
+                            "the visual will be reported but not cropped."
+                        )
 
                 for reference in element.source_references:
                     if reference.pdf_page_number not in expected_pages:
@@ -515,6 +526,15 @@ class BookletAnalyser:
         output_dir = ANALYSIS_DIR / source.stem
         output_dir.mkdir(parents=True, exist_ok=True)
 
+        visual_metadata = extract_visual_assets(
+            source,
+            analysis,
+            output_dir,
+            dpi=BOOKLET_VISUAL_DPI,
+            padding=BOOKLET_VISUAL_PADDING,
+        )
+        metadata["visual_extraction"] = visual_metadata
+
         analysis_path = output_dir / "analysis.json"
         metadata_path = output_dir / "metadata.json"
 
@@ -529,3 +549,9 @@ class BookletAnalyser:
         )
 
         print(f"Analysis saved to: {analysis_path}")
+        print(
+            "Booklet visuals: "
+            f"{visual_metadata['extracted_count']}/"
+            f"{visual_metadata['visual_count']} extracted; "
+            f"preview: {visual_metadata['preview_path']}"
+        )

@@ -2,3 +2,4 @@ openpyxl
 python-pptx
 pywin32
 matplotlib
+pymupdf

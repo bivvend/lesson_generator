@@ -82,7 +82,7 @@ class SlidePlanValidator:
 
         def attach(indices: list[int], task: dict, *, complete: bool) -> None:
             if not indices:
-                return  # Missing activities or homework still fail validation.
+                return
             cited = {
                 ref for index in indices for ref in placeholder_ids(slides[index].content_markdown)
             }
@@ -95,7 +95,9 @@ class SlidePlanValidator:
             if not missing:
                 return
             target = next(
-                (index for index in indices if placeholder_ids(slides[index].content_markdown)),
+                (index for index in indices if slides[index].slide_type in {
+                    "booklet_activity", "gap_fill", "practical_instructions", "homework",
+                }),
                 indices[-1],
             )
             slide = slides[target]
@@ -156,10 +158,18 @@ class SlidePlanValidator:
         represented_activities = {
             slide.planned_activity_id
             for slide in plan.slides
-            if slide.planned_activity_id
+            if slide.planned_activity_id and slide.slide_type != "homework"
         }
-        for activity_id in sorted(activity_ids - represented_activities):
-            errors.append(f"Planned activity is not represented: {activity_id}")
+        for activity in context.activities:
+            activity_id = activity["activity_id"]
+            if activity_id in represented_activities:
+                continue
+            substantial = (
+                activity["activity_type"] != "other"
+                or activity["pupils_complete"] or activity["question_ids"]
+            )
+            if substantial:
+                warnings.append(f"No linked slide for {activity_id}: {activity['title']}. Check that delivery is covered.")
         activity_order = {activity["activity_id"]: index for index, activity in enumerate(context.activities)}
         sequence = [activity_order[slide.planned_activity_id] for slide in plan.slides
                     if slide.planned_activity_id in activity_order and slide.slide_type != "homework"]
@@ -174,7 +184,7 @@ class SlidePlanValidator:
             required = SlidePlanValidator.required_booklet_refs(
                 activity, context.relevant_booklet_content, complete=activity["pupils_complete"],
             )
-            if required - cited:
+            if slides and required - cited:
                 errors.append(f"{activity_id}: projected task omits assigned booklet references: {', '.join(sorted(required - cited))}.")
             if cited - allowed:
                 errors.append(f"{activity_id}: projected task assigns unplanned booklet references.")

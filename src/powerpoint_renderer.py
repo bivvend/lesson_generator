@@ -22,7 +22,7 @@ class PowerPointRenderer:
     def _booklet_footer(spec: SlideSpec, references: dict) -> str:
         if spec.slide_type not in {"booklet_activity", "gap_fill", "question", "homework", "practical_instructions"}:
             return ""
-        content = spec.content_markdown
+        content = spec.title + "\n" + spec.content_markdown
         if any(pattern.search(content) for pattern in (PAGE_CITATION, PLACEHOLDER, INTERNAL, SHORT_QUESTION)):
             return ""
         labels = {references[ref]["display_reference"] for ref in spec.booklet_references if ref in references}

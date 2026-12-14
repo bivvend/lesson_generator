@@ -100,9 +100,6 @@ def main() -> None:
         candidate = SPECIFICATION_ANALYSIS_DIR / "analysis.json"
         args.specification_analysis = candidate if candidate.is_file() else None
 
-    catalogue = ResourceCatalogue.model_validate_json(
-        args.resource_catalogue.read_text(encoding="utf-8")
-    )
     plan_data = json.loads(args.lesson_plan.read_text(encoding="utf-8"))
     review = review_plan(
         TopicLessonPlan.model_validate(plan_data),
@@ -125,6 +122,7 @@ def main() -> None:
         args.specification_analysis,
         regions,
     )
+    catalogue = ResourceCatalogue.model_validate(builder.build_catalogue())
     lessons = plan_data.get("planned_lessons", [])
     if args.all_lessons:
         lesson_identifiers = [str(index + 1) for index in range(len(lessons))]
@@ -144,6 +142,7 @@ def main() -> None:
         )
         lesson_dir.mkdir(parents=True, exist_ok=True)
         slide_plan_path = lesson_dir / "slide_plan.json"
+        context_path = lesson_dir / "lesson_context.json"
         pptx_path = lesson_dir / "lesson.pptx"
         validation_path = lesson_dir / "validation.json"
         metadata_path = lesson_dir / "metadata.json"
@@ -164,6 +163,15 @@ def main() -> None:
         if args.render_only or cached:
             if not slide_plan_path.is_file():
                 raise FileNotFoundError(slide_plan_path)
+            if args.render_only and context_path.is_file():
+                saved_context = json.loads(context_path.read_text(encoding="utf-8"))
+                current_context = context.model_dump(mode="json")
+                teaching_fields = ("lesson_slot_id", "activities", "homework_task", "assessment")
+                if any(saved_context.get(key) != current_context[key] for key in teaching_fields):
+                    raise ValueError(
+                        "The saved slides were generated for a different lesson plan. "
+                        "Run again without --render-only to generate slides for the current activities."
+                    )
             slide_plan = LessonSlidePlan.model_validate_json(
                 slide_plan_path.read_text(encoding="utf-8")
             )
@@ -212,7 +220,7 @@ def main() -> None:
             "slide_plan_hash": slide_plan_hash,
             "rendered_key": previous.get("rendered_key"),
         }
-        (lesson_dir / "lesson_context.json").write_text(
+        context_path.write_text(
             context.model_dump_json(indent=2), encoding="utf-8"
         )
         if args.plan_only:

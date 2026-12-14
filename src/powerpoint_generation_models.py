@@ -68,6 +68,9 @@ class LessonContext(BaseModel):
     lesson_slot: dict
     learning_objectives: list[str]
     activities: list[dict]
+    required_equipment: list[str] = Field(default_factory=list)
+    collect_booklets: bool = False
+    return_booklets: bool = False
     homework_task: dict | None = None
     assessment: str | None
     teacher_notes: str | None

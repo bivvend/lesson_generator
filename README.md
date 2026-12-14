@@ -169,6 +169,35 @@ The slide generator reuses catalogue images and reviewed crops. It does
 not draw new illustrations or charts. Editable Markdown tables and
 equation rendering are unchanged.
 
+### Booklet visual extraction
+
+Booklet analysis now identifies useful scientific visuals and extracts them
+locally into the booklet analysis directory. A normal analysis run writes
+`analysis.json`, `metadata.json`, `assets/` and `visual_preview.html` below
+`D:/lesson_generator_data/output/<topic>/analysis/<booklet>/`. Region-based
+visuals use the model's normalised top-left bounding box and are rendered at
+`BOOKLET_VISUAL_DPI` with `BOOKLET_VISUAL_PADDING` in `src/config.py`.
+Standalone embedded images are extracted at their original resolution where
+possible. Visuals without a usable region or complete embedded image are
+retained in the analysis with an extraction warning rather than failing the
+whole run.
+
+If the analysis already exists and only the PDF extraction settings need to
+change, avoid another API request with:
+
+```powershell
+python main.py D:/lesson_generator_data/input/Heat/shc_booklet.pdf `
+  --extract-visuals `
+  --analysis-json D:/lesson_generator_data/output/Heat/analysis/shc_booklet/analysis.json
+```
+
+During PowerPoint generation, extracted booklet visuals are merged into the
+existing resource catalogue using IDs such as `shc_booklet:V001`. The same
+image renderer is used for booklet and PowerPoint assets; the source PDF and
+original presentations are never modified. Vector/composite visuals need a
+bounding box from a fresh booklet analysis to be cropped completely; without
+one, the extraction reports the limitation instead of guessing a crop.
+
 Visual selection ranks booklet and specification matches alongside concept,
 activity and source-slide text. Set the candidate limit and soft coverage target
 in `src/config.py`. Validation reports which visuals were offered, selected,

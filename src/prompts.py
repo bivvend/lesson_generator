@@ -52,6 +52,26 @@ Pay particular attention to:
 - Student activities.
 - Text embedded within images.
 
+VISUAL RESOURCE EXTRACTION
+
+Identify only visuals that could be useful in a classroom presentation.
+Prioritise scientific diagrams, labelled illustrations, photographs,
+apparatus diagrams, graphs, charts, particle models, circuit and ray
+diagrams, force diagrams, comparison illustrations, useful tables and
+figures belonging to worked or exam questions. Do not list logos,
+decorative borders or background artwork.
+
+For each useful visual, provide its normalised bounding_box when you can
+identify one reliably. Coordinates must be numbers from 0 to 1, measured
+from the top-left of the visible PDF page as x0, y0, x1, y1. Include the
+labels, axes, legends and annotations needed to understand the complete
+visual. If the visual is an embedded photograph or other complete image,
+the bounding box may be omitted so that it can be extracted directly.
+Record whether it is a student/question visual or a completed answer
+visual in the description and educational purpose. Do not invent precise
+coordinates when the location is uncertain; leave bounding_box null and
+explain the uncertainty.
+
 Preserve the original wording of questions, definitions
 and instructions where possible.
 
